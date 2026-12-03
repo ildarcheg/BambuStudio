@@ -68,7 +68,18 @@ split-to-parts / merge-parts mesh-state errors throw a typed
 `.bak`-swap atomic save originated in OrcaSlicer M11 — Bambu ported it
 FROM Orca. The comment in `src/cli/io.cpp:284-310` is correct.
 
-## Branch state (as of 2026-08-24)
+## Branch state (as of 2026-12-03)
+- **`port-cli-v2.09.02` is the `v02.09.02.62` port — built, tested and
+  deployed, but NOT yet promoted or pushed.** 2.09 went GA
+  (`v02.09.01.70` 2026-11-03, `v02.09.02.62` 2026-11-24). Same
+  playbook: the ten `v02.08.02.61..master` commits cherry-picked
+  verbatim onto the tag, zero `src/cli` / `tests/cli` changes, 471 /
+  4406 green, deps rebuilt (new required dep OpenMeshCraft). Pending:
+  open+slice sign-off in Bambu Studio 02.09.02.62, then promotion and
+  push. Rollback tag `archive/v2.08.02-cli` (`a49bfacce`) exists
+  **locally only** — push it FIRST. Full record: the 2026-12-03 entry in
+  `docs/cli/status.md`. Until promotion, the `master` bullets below
+  still describe `origin/master`.
 - `master` **is** the `v02.08.02.61` port, promoted 2026-08-24 from
   `port-cli-v2.08.02` (both labels point at the same commit).
   `git log v02.08.02.61..master` is authoritative for the commit list —
@@ -136,6 +147,21 @@ Every `C:\Users\ildarcheg\Documents\GitHub\...` path in older notes is
   `Kitware.CMake` — winget only offers 4.4.2, and CMake 4.x hard-errors
   on `cmake_minimum_required` below 3.5, which ten sub-projects still
   declare at this tag.
+- **2.09 port uses its own pair:** deps
+  `C:\Users\ildar\Documents\BambuStudio_dep_v20902` (946 MB, Boost 1.84,
+  adds OpenMeshCraft) built from `deps/build_v20902`, and build dir
+  `build_v20902` (same flags as above). The `v20802` pair is kept until
+  2.09 is promoted — it is the consumer's rollback build.
+- **Launch builds from the Windows PATH, not Git Bash.** In Git Bash
+  `perl` is Git's `/usr/bin/perl`, which breaks OpenSSL's
+  `perl Configure` in the deps build. Run a `.bat` (via PowerShell with
+  the machine+user PATH) that calls `VsDevCmd.bat -arch=x64
+  -host_arch=x64` first, as `build_win.bat` does.
+- **Since 2.09, `cli_tests` links with `/FORCE:UNRESOLVED`**, inherited
+  from upstream's `test_common` target: a symbol missing from
+  `stubs_for_libslic3r.cpp` would link with `LNK4088` instead of
+  failing. Grep the `cli_tests` link output for `LNK4088`;
+  `bambu-cli.exe` does not link `test_common` and stays the strict check.
 - Build only `cli_tests` / `bambu-cli` with `--parallel 2` (higher
   parallelism OOMs MSVC's PCH). Never build the `BambuStudio` GUI
   target (known LNK2038, out of scope).
@@ -226,6 +252,8 @@ Every `C:\Users\ildarcheg\Documents\GitHub\...` path in older notes is
   stages 12 files / 16.3 MB — the exe plus the eight OCCT and three MSVC
   runtime DLLs it actually loads, resolved by
   `file(GET_RUNTIME_DEPENDENCIES)` at install time (not hardcoded).
+  On 2.09 it is **13 files / 17.1 MB**: `libgmp-10.dll` became a direct
+  import, and the walk picked it up with no rule change.
   Two traps worth remembering: a **bare `cmake --install` fails** — it
   runs every rule in the project, including the GUI's
   `install(DIRECTORY resources ...)` whose DESTINATION is baked at
@@ -239,7 +267,9 @@ Every `C:\Users\ildarcheg\Documents\GitHub\...` path in older notes is
   is a plain `--prefix` target of the command above and was (re)created
   on 2026-08-24 — it did not survive the Windows reinstall. Re-run the
   install after any rebuild that the consumer should pick up; there is
-  no automatic sync.
+  no automatic sync. **Since 2026-12-03 it holds the `v02.09.02.62`
+  build** (from `build_v20902`), ahead of promotion; to roll the
+  consumer back, re-run the install from `build_v20802`.
 - ~~Thumbnail passthrough compaction caveat~~ — resolved 2026-07-15:
   `rewrite_thumbnails` was eliminated entirely; thumbnails now travel as
   decoded RGBA through `store_bbs_3mf`'s own thumbnail path (see

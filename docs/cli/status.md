@@ -979,3 +979,155 @@ the remote), then `master` with `--force-with-lease`
 Verified with `git ls-remote`. The stale `port-cli-v2.08` beta branch
 and `port-cli-v2.07.01` are still on the remote; retiring them means
 deleting remote branches and was not authorised.
+
+## 2026-12-03 — Port to upstream v02.09.02.62 (latest GA)
+
+**Status: green, pending GUI sign-off; not yet promoted or pushed.** The
+bambu-cli project now also sits on upstream tag `v02.09.02.62`
+(`23a337589`), published 2026-11-24 and marked prerelease=false, on
+branch `port-cli-v2.09.02`. `master` is still the `v02.08.02.61` port.
+
+### Why now
+
+The 2.09 line went GA: `v02.09.01.70` (2026-11-03), then
+`v02.09.02.62` (2026-11-24). The 2.08.03 / 2.08.04 releases in between
+were betas and are skipped per the standing policy ("`master` tracks
+the latest GA release"). `v02.09.01.70` is an ancestor of
+`v02.09.02.62`, so going straight to the latest loses nothing.
+
+`v02.09.02.62` descends linearly from `v02.08.02.61` (merge-base is the
+old tag itself), 2,036 upstream commits.
+
+### Method
+
+Branch `port-cli-v2.09.02` from the tag, then cherry-pick the ten
+commits `v02.08.02.61..a49bfacce` **verbatim** — so their subjects
+still say "v02.08.02.61"; they describe what each commit does, and the
+base is recorded here. Two conflicts, both "upstream appended a line
+where ours goes", resolved by keeping both:
+
+- `.gitignore` — upstream added `DeviceWebHtml/tools/out/`.
+- `tests/CMakeLists.txt` — upstream added
+  `add_subdirectory(material_color_label)`; ours now follows it.
+
+`deps/FFMPEG/FFMPEG.cmake` auto-merged. Upstream restructured the MSVC
+branch (URL now chosen per platform for ARM64); the `fix_pc_prefix`
+step still runs inside that branch, after the archive copy.
+
+### API-surface audit (v02.08.02.61 → v02.09.02.62)
+
+Every libslic3r header `src/cli` / `tests/cli` includes was diffed;
+`removed` lines were checked against both trees:
+
+- `load_bbs_3mf` and the `Model` 3MF loader — three new **trailing,
+  defaulted** parameters (`has_textures`, `has_unit`,
+  `ExternalMixedFilamentInfo* external_mixed`). Source-compatible.
+  `StoreParams` gains `qualified_assembly = false`. New free functions
+  `is_bbs_project_3mf`, `stop_backup`.
+- `Arrange.hpp` — one `std::cout` became `BOOST_LOG_TRIVIAL`.
+  `Orient.hpp`, `ModelArrange.hpp`, `STL.hpp`, `PNGReadWrite.hpp`,
+  `Semver.hpp`, `miniz_extension.hpp`, `Http.hpp` — **unchanged**.
+- Removals, none used by `src/cli` or `tests/cli`: `ExtruderMax` and
+  the zero-arg `get_extruders()` (`Model.hpp`); `get_filament_orders`,
+  `reset_project_embedded_presets` (`Preset.hpp`); `has_any_issue`
+  (`TriangleMesh.hpp`); `nvtE3DHighFlow`,
+  `repair_nil_filament_max_volumetric_speed`,
+  `update_values_from_multi_to_multi_2`, `nozzle_type` from the static
+  config struct (`PrintConfig.hpp`); the logging helpers
+  (`set_logging_level` & co., now in the new `Log.hpp`) and
+  `PathSanitizer` (`Utils.hpp`).
+- `LogSink.hpp` renamed `get_log_filaname_format` →
+  `get_log_filename_format(log_dir, ...)` and added
+  `is_consuming_on_this_thread()`. `stubs_for_libslic3r.cpp` defines
+  no `LogSink` members — it stubs the `Http` / `BBL_Encrypt` symbols
+  `LogSink.cpp` pulls in, and `Http.hpp` is byte-identical — so the
+  stubs still cover the link. Confirmed by a clean `bambu-cli` link.
+
+**Zero changes were needed to `src/cli` or `tests/cli` source**, for
+the third port running. `git diff master HEAD -- src/cli tests/cli` is
+empty.
+
+### Carried non-CLI delta — unchanged
+
+Same set as 2.08.02.61: 2 hooks, 10 `cmake_minimum_required` bumps,
+the `deps/CMakeLists.txt` policy line, `.gitignore`, the ffmpeg fix.
+All ten bumped sub-projects still declare below 3.5 at this tag, so
+all ten still apply. (Observation, not changed: `src/clipper` also
+declares 2.8.12 and was not in the set at 2.08 either. Harmless under
+CMake 3.31; it would matter only under CMake 4.)
+
+### Build environment changes
+
+- **Deps rebuild was mandatory.** New dependency **OpenMeshCraft**
+  (mesh booleans): `src/CMakeLists.txt` hard-errors without it unless
+  `SLIC3R_ALLOW_MCUT_BOOLEAN=ON`. Recipe changes to OpenSSL, TBB, GMP,
+  MPFR, Assimp, JPEG, OpenCV (ARM64/ARM64EC support plus security
+  patches; the x64 paths are unchanged). Boost stays 1.84.
+- Deps: `C:\Users\ildar\Documents\BambuStudio_dep_v20902` (946 MB),
+  built from `deps/build_v20902` in ~15 min.
+- Build dir: `build_v20902`, same flags as `build_v20802`. Configure +
+  `bambu-cli` + `cli_tests` took ~5 min.
+- **Trap: launch builds from the Windows PATH, not Git Bash.** In Git
+  Bash `perl` resolves to Git's `/usr/bin/perl`, not Strawberry, and
+  OpenSSL's `perl Configure` needs Strawberry. The deps build ran
+  through a `.bat` that calls `VsDevCmd.bat -arch=x64 -host_arch=x64`
+  (as `build_win.bat` does) with the machine+user PATH; its log
+  confirms `C:\Strawberry\perl\bin\perl.exe`.
+- **New upstream test linkage.** `tests/CMakeLists.txt` now gives the
+  `test_common` INTERFACE target `/FORCE:UNRESOLVED` on MSVC (plus
+  libcurl and OpenSSL). `cli_tests` links `test_common`, so it
+  inherits the flag: a symbol missing from the stubs would now link
+  with `LNK4088` instead of failing. This build produced **zero** LNK
+  diagnostics. `bambu-cli.exe` does not link `test_common`, so it
+  remains the strict link check of `bambu_cli_core`. Future ports:
+  grep the `cli_tests` link output for `LNK4088`.
+
+### Test counts
+
+- `cli_tests`: **471 cases / 4406 assertions, all green** — 2 runs,
+  one with `--order rand`. Identical to the 2.08.02.61 port.
+- E2E smoke: `project init --template tests/cli/fixtures/test_reference.3mf`,
+  then `inspect` → plates:1 objects:1 filaments:4; re-init from the
+  CLI's own output → identical counts; `--json inspect` well-formed;
+  `plate list` OK; all exit 0.
+
+### Install + deployment
+
+`cmake --install build_v20902 --config Release --component bambu-cli`
+now stages **13 files / 17.1 MB**. The new one is **`libgmp-10.dll`**,
+a direct import of `bambu-cli.exe` in 2.09 (confirmed independently
+with `dumpbin /dependents`), found by the runtime-dependency walk
+without any change to the install rules. The other 12 names are
+unchanged.
+
+The staged copy was verified from an unrelated cwd under a
+System32-only PATH (`--version`, `project init`, `--json inspect`,
+`plate list`, all exit 0), then installed over
+`C:\Users\ildar\Documents\bambu-cli-bin\` and verified in place.
+Rollback for the consumer: re-run the install from `build_v20802`,
+which still exists (it leaves an unused `libgmp-10.dll` behind).
+
+### Smoke-gate (Layer 2 / Bambu Studio)
+
+`[ ]` — pending. Open **and slice** a CLI-produced 3MF in Bambu Studio
+02.09.02.62, as was done for 2.08.02.61.
+
+### Not yet done
+
+- Promote `master` to this branch and push. Rollback tag
+  `archive/v2.08.02-cli` (`a49bfacce`) exists **locally only** — push it
+  first, before `--force-with-lease` on `master`, as on 2026-08-24.
+- Once promoted, `port-cli-v2.08.02` on the remote is superseded.
+
+### Commits
+
+- `07295de7b` — port(cli): bambu-cli tree (cherry-pick of `d20120c3a`)
+- `31ba84747` — port(cli): re-apply `add_subdirectory(cli)` hooks
+- `33923fe5f` — build: carried CMake portability delta
+- `195730d2f` — build(deps): ffmpeg pkg-config prefix fix
+- `47babd3c9` … `4e3c87481` — the six 2.08.02.61-era docs/install
+  commits, replayed unchanged
+
+Base tag: `v02.09.02.62` (`23a337589`). Rollback tag:
+`archive/v2.08.02-cli` (`a49bfacce`). Port branch (this entry):
+`port-cli-v2.09.02`.
