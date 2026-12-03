@@ -1221,9 +1221,11 @@ issues the Windows build cannot hit.
   with `std::atexit` before the cleanup's function-local mutex and
   vector were first constructed. Those statics were therefore destroyed
   before the handler ran. MSVC tolerates locking a destroyed mutex;
-  libc++ throws. The statics are now constructed before the handler is
-  registered. The hook came from `a1e166df1` (2026-07-15, under
-  `archive/v2.07.01-cli`), carried in by `07295de7b`.
+  libc++ throws. (MSVC does not crash, but the cleanup did nothing
+  there either. See the Windows re-verify entry below.) The statics
+  are now constructed before the handler is registered. The hook came
+  from `a1e166df1` (2026-07-15, under `archive/v2.07.01-cli`), carried
+  in by `07295de7b`.
 
 ### Build environment (Mac)
 
@@ -1304,3 +1306,73 @@ Not changed: `cli_tests` still lists Imath on its link line (it prints an
 ld version warning). It is never installed, so this is harmless. The deps
 bundle's Boost.Iostreams still depends on whatever zstd the deps build
 found. That matters only to a consumer that uses the zstd filter.
+
+## 2026-12-03 — Windows re-verify after the macOS fixes (`39703b48e`)
+
+**Status: green on Windows, no redeploy needed.** `master` and
+`port-cli-v2.09.02` were fast-forwarded from `d4311a92a` to `39703b48e`
+(the five macOS commits above). The working tree was clean. Then
+`build_v20902` was rebuilt and re-tested, using the usual recipe: the
+same `.bat` / VsDevCmd setup, VS-bundled CMake 3.31.6, and
+`--parallel 2`, building only `bambu-cli` and `cli_tests`.
+
+### Build
+
+- **Configure:** a clean regenerate. The only diagnostics are the usual
+  third-party ones: `cmake_minimum_required` deprecations, plus
+  OpenVDB and CGAL find-module warnings. None come from `src/cli` or
+  `tests/cli`.
+- **Changes that reach Windows:** only `0a448b011`
+  (`tests/cli/test_helpers.cpp`). The `src/cli/CMakeLists.txt` changes
+  are inside `if(APPLE)`, or set `MACOSX_BUNDLE FALSE`, which Windows
+  ignores.
+- **`cli_tests`:** `test_helpers.cpp` recompiled and `cli_tests.exe`
+  relinked. The `cli_tests` and `bambu-cli` link logs contain no
+  `LNK4088` and no `LNK` codes at all.
+- **`bambu-cli.exe`:** relinked anyway, because every configure
+  regenerates `build_v20902/src/libslic3r/BuildInfo.cpp`, which holds
+  the build time and commit. The result differs from the deployed
+  `bambu-cli-bin\bambu-cli.exe` in only 4 bytes: the link timestamp in
+  the PE header and in the debug directory. The BuildInfo strings are
+  not in the binary at all; `/OPT:REF` drops them, since nothing in
+  `src/cli` calls `build_time()` / `build_commit()`. So the deployed
+  binary was left as it is.
+
+### Tests
+
+- `cli_tests`: **471 cases / 4406 assertions, all green, exit 0**, with
+  the `PATH` from CLAUDE.md.
+- **Temp cleanup, compared against the old binary.** The pre-fix
+  `cli_tests.exe` (`d4311a92a`) was saved before the rebuild, and both
+  were run the same way. `%TEMP%` was compared before and after each
+  run:
+
+  | Binary | Result | `bambu_cli_test_*` left by the run |
+  |---|---|---|
+  | `d4311a92a` (old order) | 471 / 4406, exit 0 | 1: `…_157_bakswap.3mf` (8 bytes) |
+  | `39703b48e` (fixed) | 471 / 4406, exit 0 | 0 |
+
+  So `0a448b011` fixes Windows too, not only macOS. MSVC does not
+  crash on the old order, but the atexit cleanup silently did nothing:
+  the handler ran after the registry vector was destroyed, and it
+  swapped out an empty list. On Windows exactly one path per run
+  depends on that cleanup. It comes from the `atomic_copy: squatted
+  .bak path ...` test (`tests/cli/roundtrip/test_save_atomic.cpp:95`).
+  Its own `fs::remove(dst, ignore)` (line 119) runs while the
+  `std::ifstream in` from line 112 is still open. Windows refuses to
+  delete an open file, and the error is ignored. The file is closed by
+  the time exit cleanup runs, so a working handler removes it, which
+  the fixed one does. Not changed: the test still leaves the deletion
+  to the exit handler. Scoping `in` would let the test clean up after
+  itself.
+- Older `bambu_cli_test_*` leftovers from earlier runs today (16) are
+  still in `%TEMP%`. A complete run of either binary does not produce
+  them, so they likely come from interrupted runs. They are safe to
+  delete.
+
+### Install
+
+`cmake --install build_v20902 --config Release --component bambu-cli
+--prefix <scratch>` staged **13 files, 17,978,272 bytes (17.1 MB)**,
+the same file set as `bambu-cli-bin`. All 12 DLLs are byte-identical;
+`bambu-cli.exe` differs only by the link timestamp noted above.
