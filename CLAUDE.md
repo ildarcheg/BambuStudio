@@ -69,25 +69,28 @@ split-to-parts / merge-parts mesh-state errors throw a typed
 FROM Orca. The comment in `src/cli/io.cpp:284-310` is correct.
 
 ## Branch state (as of 2026-12-03)
-- **`port-cli-v2.09.02` is the `v02.09.02.62` port — built, tested,
-  deployed and signed off, but NOT yet promoted or pushed.** 2.09 went
-  GA (`v02.09.01.70` 2026-11-03, `v02.09.02.62` 2026-11-24). Same
-  playbook: the ten `v02.08.02.61..master` commits cherry-picked
-  verbatim onto the tag, zero `src/cli` / `tests/cli` changes, 471 /
-  4406 green, deps rebuilt (new required dep OpenMeshCraft).
-  `bcli_smoke.3mf` opened and SLICED in Bambu Studio 02.09.02.62
-  (2026-12-03). Only promotion and push remain. Rollback tag `archive/v2.08.02-cli` (`a49bfacce`) exists
-  **locally only** — push it FIRST. Full record: the 2026-12-03 entry in
-  `docs/cli/status.md`. Until promotion, the `master` bullets below
-  still describe `origin/master`.
-- `master` **is** the `v02.08.02.61` port, promoted 2026-08-24 from
-  `port-cli-v2.08.02` (both labels point at the same commit).
-  `git log v02.08.02.61..master` is authoritative for the commit list —
-  do NOT hardcode a HEAD SHA here, it drifts.
-- **Pushed 2026-08-24**, verified via `git ls-remote`. It was a forced
-  update (`570ffbe03...`), not a fast-forward: the port starts from the
-  upstream tag rather than from the old `master`, so the two are
-  separate histories. See "Push record" below.
+- `master` **is** the `v02.09.02.62` port, promoted and **pushed
+  2026-12-03** from `port-cli-v2.09.02`; both labels point at the same
+  commit, locally and on `origin`.
+  `git log v02.09.02.62..master` is authoritative for the commit list.
+  Do NOT hardcode a HEAD SHA here, it drifts.
+- 2.09 went GA on `v02.09.01.70` (2026-11-03) and `v02.09.02.62`
+  (2026-11-24). The port used the same playbook: the ten
+  `v02.08.02.61..master` commits cherry-picked verbatim onto the tag,
+  zero `src/cli` / `tests/cli` changes, 471 / 4406 green, deps rebuilt
+  (new required dep OpenMeshCraft). `bcli_smoke.3mf` opened and SLICED
+  in Bambu Studio 02.09.02.62. Full record: the 2026-12-03 entry in
+  `docs/cli/status.md`.
+- The push was a forced update (`a49bfacce...6c0f53b0e`), not a
+  fast-forward. Each port starts from the upstream tag rather than from
+  the old `master`, so the two are separate histories. The old tip is
+  kept by rollback tag `archive/v2.08.02-cli`, pushed first. See "Push
+  record" below.
+- The bullets below about the 2.08 port are history. They explain why
+  the carried delta looks the way it does, and stay true for 2.09
+  except where noted.
+- The previous `master` was the `v02.08.02.61` port, promoted and
+  pushed 2026-08-24 from `port-cli-v2.08.02`.
 - **Why the retarget:** the 2.08 line went GA (`v02.08.02.60`
   2026-08-14, `v02.08.02.61` 2026-08-21, both prerelease=false). The
   2026-07-14 retarget away from 2.08 happened *only* because
@@ -109,15 +112,24 @@ FROM Orca. The comment in `src/cli/io.cpp:284-310` is correct.
   `FindOpenVDB.cmake` are at 3.13 and must NOT be downgraded), the
   `deps/CMakeLists.txt` policy line, `.gitignore`, and the ffmpeg fix
   below.
-- **`archive/v2.07.01-cli`** (`570ffbe03`) is the rollback tag for the
-  pre-retarget `master`. `archive/v2.7-cli` (`6cb539d2f`) still
-  preserves the entire pre-port 2.7-era lineage. `port-cli-v2.08` (tip
-  `2e8ac75e6`) remains parked but is now **superseded and stale** — it
-  is based on the 2.08.00.50 beta and its `src/cli` predates
-  `161ed17f8`..`570ffbe03`. Retire it (tag + delete) only after this
-  port is promoted.
+- **Rollback tags** (all pushed):
+  - `archive/v2.08.02-cli` (`a49bfacce`) is the `master` before the 2.09
+    promotion.
+  - `archive/v2.07.01-cli` (`570ffbe03`) is the `master` before the 2.08
+    promotion.
+  - `archive/v2.7-cli` (`6cb539d2f`) preserves the entire pre-port
+    2.7-era lineage.
+- **Superseded branches**, retire-able by tagging and then deleting.
+  Deleting remote branches is NOT authorised yet.
+  - `port-cli-v2.08.02` (`a49bfacce`) is already covered by
+    `archive/v2.08.02-cli`.
+  - `port-cli-v2.08` (`2e8ac75e6`) is stale: it is based on the
+    2.08.00.50 beta and its `src/cli` predates
+    `161ed17f8`..`570ffbe03`.
+  - `port-cli-v2.07.01` (`486a702ad`).
 - Last `cli_tests` run: **471 cases / 4406 assertions, all green** on
-  the `v02.08.02.61`-ported tree (2 runs, one `--order rand`). The
+  the `v02.09.02.62`-ported tree (2 runs, 2026-12-03), identical to the
+  `v02.08.02.61` tree (2 runs, one `--order rand`). The
   **447 / 4271** figure quoted in older notes is *stale*, not a
   regression — it was recorded at `486a702ad`, before the twelve
   quality commits; the `TEST_CASE` count in `tests/cli` went 448 → 472
@@ -150,8 +162,9 @@ Every `C:\Users\ildarcheg\Documents\GitHub\...` path in older notes is
 - **2.09 port uses its own pair:** deps
   `C:\Users\ildar\Documents\BambuStudio_dep_v20902` (946 MB, Boost 1.84,
   adds OpenMeshCraft) built from `deps/build_v20902`, and build dir
-  `build_v20902` (same flags as above). The `v20802` pair is kept until
-  2.09 is promoted — it is the consumer's rollback build.
+  `build_v20902` (same flags as above). **This is the current pair**
+  (2.09 was promoted 2026-12-03). Keep the `v20802` pair: it is the
+  consumer's rollback build. Removing it is the user's call.
 - **Launch builds from the Windows PATH, not Git Bash.** In Git Bash
   `perl` is Git's `/usr/bin/perl`, which breaks OpenSSL's
   `perl Configure` in the deps build. Run a `.bat` (via PowerShell with
@@ -166,8 +179,8 @@ Every `C:\Users\ildarcheg\Documents\GitHub\...` path in older notes is
   parallelism OOMs MSVC's PCH). Never build the `BambuStudio` GUI
   target (known LNK2038, out of scope).
 - `cli_tests.exe` has no `POST_BUILD` DLL-copy step — run it with
-  `build_v20802\src\cli\Release` and `<deps>\usr\local\bin\occt`
-  prepended to `PATH`.
+  `build_v20902\src\cli\Release` and `<deps>\usr\local\bin\occt`
+  prepended to `PATH` (`build_v20802` with its own deps for the 2.08 tree).
 - **ffmpeg pkg-config fix (`deps/FFMPEG/fix_pc_prefix.cmake`):** on
   MSVC the ffmpeg dep is a prebuilt archive copied verbatim, and its
   `*.pc` files carry a relative `prefix=./dist`.
@@ -180,7 +193,21 @@ Every `C:\Users\ildarcheg\Documents\GitHub\...` path in older notes is
   `v02.07.01.62`.
 
 ## Push record
-- **2026-08-24 (executed, user-approved).** Published in the required
+- **2026-12-03 (executed, user-approved).** Published in the same order:
+  1. `git push origin archive/v2.08.02-cli`: the rollback tag went
+     FIRST, because it keeps `a49bfacce` reachable on the remote.
+  2. `git push --force-with-lease=master:a49bfacce origin master`
+     (`a49bfacce...6c0f53b0e`, forced update). The lease was pinned to
+     the explicit old SHA.
+  3. `git push -u origin port-cli-v2.09.02`.
+
+  Verified with `git ls-remote`. `origin/master` is now the
+  `v02.09.02.62` port. The GCM credential was still cached, so no real
+  terminal was needed; if a push fails with `User cancelled dialog`, run
+  that one push from a real terminal. Later commits on the port move
+  both branches by fast-forward: no force is needed until the next
+  retarget.
+- **2026-08-24 (superseded).** Published in the required
   order: (1) `git push origin archive/v2.07.01-cli` — the rollback tag
   FIRST, because it is the only thing keeping `570ffbe03` (the commit
   the force-push overwrites) reachable on the remote; (2)
@@ -188,7 +215,7 @@ Every `C:\Users\ildarcheg\Documents\GitHub\...` path in older notes is
   (`570ffbe03...1f3e42224`, forced update — the port begins at the
   upstream tag, so it is not a fast-forward); (3)
   `git push origin port-cli-v2.08.02`. Verified with `git ls-remote`.
-  `origin/master` is now the `v02.08.02.61` port.
+  Its tip is preserved as tag `archive/v2.08.02-cli`.
   - Auth note: the Windows reinstall wiped the stored GitHub
     credentials. Git Credential Manager cannot show its dialog from a
     non-interactive shell (`fatal: User cancelled dialog`), so the
@@ -197,10 +224,13 @@ Every `C:\Users\ildarcheg\Documents\GitHub\...` path in older notes is
 - **2026-07-14 (superseded).** Same order, publishing the
   `v02.07.01.62` port. Its tip is preserved as tag
   `archive/v2.07.01-cli`.
-- Still on the remote, not cleaned up: `port-cli-v2.07.01`
-  (`486a702ad`) and `port-cli-v2.08` (`2e8ac75e6`, the stale beta).
-  Retiring either means deleting a remote branch — tag first, then
-  delete — and has not been authorised.
+- Still on the remote, not cleaned up:
+  - `port-cli-v2.08.02` (`a49bfacce`, already tagged).
+  - `port-cli-v2.07.01` (`486a702ad`).
+  - `port-cli-v2.08` (`2e8ac75e6`, the stale beta).
+
+  Retiring any of them means deleting a remote branch, tagging it
+  first. That has not been authorised.
 
 ## File layout
 - `src/cli/` — entry (`main.cpp`), `io.{hpp,cpp}`,
@@ -273,7 +303,7 @@ Every `C:\Users\ildarcheg\Documents\GitHub\...` path in older notes is
   on 2026-08-24 — it did not survive the Windows reinstall. Re-run the
   install after any rebuild that the consumer should pick up; there is
   no automatic sync. **Since 2026-12-03 it holds the `v02.09.02.62`
-  build** (from `build_v20902`), ahead of promotion; to roll the
+  build** (from `build_v20902`), matching `master`. To roll the
   consumer back, re-run the install from `build_v20802`.
 - ~~Thumbnail passthrough compaction caveat~~ — resolved 2026-07-15:
   `rewrite_thumbnails` was eliminated entirely; thumbnails now travel as

@@ -982,11 +982,11 @@ deleting remote branches and was not authorised.
 
 ## 2026-12-03 — Port to upstream v02.09.02.62 (latest GA)
 
-**Status: green and signed off in Bambu Studio (opened + sliced); not
-yet promoted or pushed.** The
-bambu-cli project now also sits on upstream tag `v02.09.02.62`
-(`23a337589`), published 2026-11-24 and marked prerelease=false, on
-branch `port-cli-v2.09.02`. `master` is still the `v02.08.02.61` port.
+**Status: green, signed off in Bambu Studio (opened + sliced),
+promoted and pushed 2026-12-03.** The bambu-cli project now sits on
+upstream tag `v02.09.02.62` (`23a337589`), published 2026-11-24 and
+marked prerelease=false, on branch `port-cli-v2.09.02`. `master` is
+this port; see "Promotion + push" below.
 
 ### Why now
 
@@ -1137,12 +1137,39 @@ has a `[BS layer-2 check]` — `step02_init`, `step03_two_plates`,
 visuals are now *checkable*. They were NOT reviewed in BS as part of
 this sign-off.
 
-### Not yet done
+### Promotion + push (2026-12-03, user-approved)
 
-- Promote `master` to this branch and push — the only remaining gate. Rollback tag
-  `archive/v2.08.02-cli` (`a49bfacce`) exists **locally only** — push it
-  first, before `--force-with-lease` on `master`, as on 2026-08-24.
-- Once promoted, `port-cli-v2.08.02` on the remote is superseded.
+`master` was moved from `a49bfacce` to `6c0f53b0e` (the sign-off
+commit) and published in the required order:
+
+1. `git push origin archive/v2.08.02-cli`: the rollback tag went FIRST,
+   because it keeps `a49bfacce` (the commit the force-push overwrites)
+   reachable on the remote.
+2. `git push --force-with-lease=master:a49bfacce origin master`
+   (`a49bfacce...6c0f53b0e`, forced update). It is not a fast-forward
+   because the port begins at the upstream tag. The lease was pinned to
+   the explicit old SHA rather than to the remote-tracking ref.
+3. `git push -u origin port-cli-v2.09.02`.
+
+Verified with `git ls-remote`:
+- `master` and `port-cli-v2.09.02` are both at `6c0f53b0e`.
+- `archive/v2.08.02-cli` is annotated tag object `3a3727056`, which
+  peels to `a49bfacce`.
+
+The Git Credential Manager login was still cached from the 2026-08-24
+session, so all three pushes ran from a non-interactive shell; no
+terminal was needed this time. Commits pushed after this one move both
+branches by fast-forward.
+
+Left on the remote, untouched, because deleting remote branches has not
+been authorised:
+- `port-cli-v2.08.02` (`a49bfacce`) is now superseded. It points at the
+  same commit as the rollback tag, so retiring it loses nothing.
+- `port-cli-v2.08` (`2e8ac75e6`, the stale 2.08.00.50 beta).
+- `port-cli-v2.07.01` (`486a702ad`).
+
+The `v20802` deps/build pair is still on disk as the consumer's rollback
+build.
 
 ### Commits
 
@@ -1152,6 +1179,10 @@ this sign-off.
 - `195730d2f` — build(deps): ffmpeg pkg-config prefix fix
 - `47babd3c9` … `4e3c87481` — the six 2.08.02.61-era docs/install
   commits, replayed unchanged
+- `40ed79b77` — docs(cli): this port entry and the 2.09 build environment
+- `6c0f53b0e` — docs(cli): the Bambu Studio sign-off (the commit
+  promoted to `master`)
+- the push record above, committed after the push
 
 Base tag: `v02.09.02.62` (`23a337589`). Rollback tag:
 `archive/v2.08.02-cli` (`a49bfacce`). Port branch (this entry):
