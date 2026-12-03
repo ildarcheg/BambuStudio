@@ -77,7 +77,13 @@ set_target_properties(bambu_cli_core PROPERTIES
 # --- Executable ----------------------------------------------------------
 add_executable(bambu-cli main.cpp)
 target_link_libraries(bambu-cli PRIVATE bambu_cli_core)
+# MACOSX_BUNDLE FALSE: BuildMac.sh configures with -DCMAKE_MACOSX_BUNDLE=ON,
+# which would otherwise turn this CLI into bambu-cli.app. A bundle also makes
+# the install(TARGETS ... RUNTIME DESTINATION) rule below a configure error
+# ("no BUNDLE DESTINATION"). As a plain executable the install stages a flat
+# <prefix>/bambu-cli, the macOS counterpart of bambu-cli.exe on Windows.
 set_target_properties(bambu-cli PROPERTIES
+    MACOSX_BUNDLE FALSE
     MAP_IMPORTED_CONFIG_RELWITHDEBINFO RELEASE
     MAP_IMPORTED_CONFIG_MINSIZEREL     RELEASE
 )
