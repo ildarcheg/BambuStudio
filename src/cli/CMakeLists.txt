@@ -88,6 +88,22 @@ set_target_properties(bambu-cli PROPERTIES
     MAP_IMPORTED_CONFIG_MINSIZEREL     RELEASE
 )
 
+if(APPLE)
+    # -dead_strip_dylibs: record a dylib as a load command only if it
+    # supplies a symbol. Two dylibs from the build machine reach the link
+    # line without supplying any:
+    #   - Imath 3, e.g. from Homebrew. cmake/modules/FindOpenVDB.cmake
+    #     takes any Imath config it finds over the deps bundle's static
+    #     IlmBase 2.5, but OpenVDB 8.2 uses its own half type.
+    #   - zstd, e.g. from conda. The deps bundle's boost_iostreams config
+    #     does find_dependency(zstd) whenever the deps build found one.
+    #     The CLI never uses Boost's zstd filter, and blosc carries its own
+    #     zstd.
+    # Recorded anyway, they make the binary load @rpath/libzstd.1.dylib
+    # and a Homebrew path at startup, so an installed copy cannot start.
+    target_link_options(bambu-cli PRIVATE "LINKER:-dead_strip_dylibs")
+endif()
+
 # --- POST_BUILD DLL copies (Windows) -------------------------------------
 if(WIN32)
     set(_DEP_BIN "${CMAKE_PREFIX_PATH}/bin")
@@ -165,6 +181,30 @@ if(WIN32)
         # Windows itself; surface it rather than failing silently.
         if(_unresolved)
             message(STATUS "bambu-cli install: unresolved (assumed system): ${_unresolved}")
+        endif()
+    ]] COMPONENT bambu-cli)
+elseif(APPLE)
+    # On macOS every dependency is linked statically from the deps bundle,
+    # so the runtime closure should be system libraries only and there is
+    # nothing to stage. Check the staged copy, and fail the install rather
+    # than leave a binary that loads a library from the build machine
+    # (Homebrew, conda, ...) and cannot start anywhere else. The
+    # -dead_strip_dylibs link option above is what keeps this check green.
+    install(CODE [[
+        set(_bambu_cli_staged "$ENV{DESTDIR}${CMAKE_INSTALL_PREFIX}/bambu-cli")
+        file(GET_RUNTIME_DEPENDENCIES
+            EXECUTABLES                 "${_bambu_cli_staged}"
+            RESOLVED_DEPENDENCIES_VAR   _resolved
+            UNRESOLVED_DEPENDENCIES_VAR _unresolved
+            PRE_EXCLUDE_REGEXES         "^/usr/lib/" "^/System/Library/"
+        )
+        if(_resolved OR _unresolved)
+            message(FATAL_ERROR
+                "bambu-cli install: ${_bambu_cli_staged} loads non-system "
+                "libraries, so it will not run outside this build machine.\n"
+                "  resolved:   ${_resolved}\n"
+                "  unresolved: ${_unresolved}\n"
+                "Link them statically from the deps bundle.")
         endif()
     ]] COMPONENT bambu-cli)
 endif()
