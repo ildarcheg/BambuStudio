@@ -90,7 +90,8 @@ FROM Orca. The comment in `src/cli/io.cpp:284-310` is correct.
   the carried delta looks the way it does, and stay true for 2.09
   except where noted.
 - The previous `master` was the `v02.08.02.61` port, promoted and
-  pushed 2026-08-24 from `port-cli-v2.08.02`.
+  pushed 2026-08-24 from `port-cli-v2.08.02` (that branch has since
+  been deleted; its tip is tag `archive/v2.08.02-cli`).
 - **Why the retarget:** the 2.08 line went GA (`v02.08.02.60`
   2026-08-14, `v02.08.02.61` 2026-08-21, both prerelease=false). The
   2026-07-14 retarget away from 2.08 happened *only* because
@@ -112,21 +113,24 @@ FROM Orca. The comment in `src/cli/io.cpp:284-310` is correct.
   `FindOpenVDB.cmake` are at 3.13 and must NOT be downgraded), the
   `deps/CMakeLists.txt` policy line, `.gitignore`, and the ffmpeg fix
   below.
-- **Rollback tags** (all pushed):
+- **Rollback / archive tags** (all pushed). These are the only record
+  of the old ports:
   - `archive/v2.08.02-cli` (`a49bfacce`) is the `master` before the 2.09
-    promotion.
+    promotion, and the tip of the deleted `port-cli-v2.08.02`.
   - `archive/v2.07.01-cli` (`570ffbe03`) is the `master` before the 2.08
-    promotion.
+    promotion. It also contains the deleted `port-cli-v2.07.01` tip
+    (`486a702ad`, an ancestor).
+  - `archive/v2.08.00-beta-cli` (`2e8ac75e6`) is the deleted
+    `port-cli-v2.08`: the port onto the `v02.08.00.50` beta, stale and
+    never promoted.
   - `archive/v2.7-cli` (`6cb539d2f`) preserves the entire pre-port
     2.7-era lineage.
-- **Superseded branches**, retire-able by tagging and then deleting.
-  Deleting remote branches is NOT authorised yet.
-  - `port-cli-v2.08.02` (`a49bfacce`) is already covered by
-    `archive/v2.08.02-cli`.
-  - `port-cli-v2.08` (`2e8ac75e6`) is stale: it is based on the
-    2.08.00.50 beta and its `src/cli` predates
-    `161ed17f8`..`570ffbe03`.
-  - `port-cli-v2.07.01` (`486a702ad`).
+- **Old port branches were deleted 2026-12-03** (user-approved):
+  `port-cli-v2.08.02`, `port-cli-v2.08` and `port-cli-v2.07.01`, each
+  tag-covered first. The only port branches now are `master` and
+  `port-cli-v2.09.02`. The fork's other remote branches (`v1.x`,
+  `release/…`, `copilot/…`, `cross-project-convergence`, …) were left
+  alone and are not part of this project's port hygiene.
 - Last `cli_tests` run: **471 cases / 4406 assertions, all green** on
   the `v02.09.02.62`-ported tree (2 runs, 2026-12-03), identical to the
   `v02.08.02.61` tree (2 runs, one `--order rand`). The
@@ -224,13 +228,16 @@ Every `C:\Users\ildarcheg\Documents\GitHub\...` path in older notes is
 - **2026-07-14 (superseded).** Same order, publishing the
   `v02.07.01.62` port. Its tip is preserved as tag
   `archive/v2.07.01-cli`.
-- Still on the remote, not cleaned up:
-  - `port-cli-v2.08.02` (`a49bfacce`, already tagged).
-  - `port-cli-v2.07.01` (`486a702ad`).
-  - `port-cli-v2.08` (`2e8ac75e6`, the stale beta).
+- **2026-12-03 cleanup (executed, user-approved).** The new tag
+  `archive/v2.08.00-beta-cli` was pushed first. Then the three old port
+  branches were deleted in one push, each with a `--force-with-lease`
+  pinned to its expected tip:
+  - `port-cli-v2.07.01` (`486a702ad`)
+  - `port-cli-v2.08` (`2e8ac75e6`)
+  - `port-cli-v2.08.02` (`a49bfacce`)
 
-  Retiring any of them means deleting a remote branch, tagging it
-  first. That has not been authorised.
+  Verified with `git ls-remote`. The local `port-cli-v2.08.02` was
+  deleted too. Every deleted tip is reachable from an `archive/*` tag.
 
 ## File layout
 - `src/cli/` — entry (`main.cpp`), `io.{hpp,cpp}`,

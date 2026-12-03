@@ -1161,12 +1161,23 @@ session, so all three pushes ran from a non-interactive shell; no
 terminal was needed this time. Commits pushed after this one move both
 branches by fast-forward.
 
-Left on the remote, untouched, because deleting remote branches has not
-been authorised:
-- `port-cli-v2.08.02` (`a49bfacce`) is now superseded. It points at the
-  same commit as the rollback tag, so retiring it loses nothing.
-- `port-cli-v2.08` (`2e8ac75e6`, the stale 2.08.00.50 beta).
-- `port-cli-v2.07.01` (`486a702ad`).
+**Old-branch cleanup (same day, user-approved).** The superseded port
+branches were retired, each preserved by a tag before deletion:
+
+| Branch | Tip | Preserved by |
+|---|---|---|
+| `port-cli-v2.08.02` | `a49bfacce` | `archive/v2.08.02-cli` (same commit) |
+| `port-cli-v2.07.01` | `486a702ad` | `archive/v2.07.01-cli` (an ancestor of `570ffbe03`) |
+| `port-cli-v2.08` | `2e8ac75e6` | new tag `archive/v2.08.00-beta-cli` |
+
+The new `archive/v2.08.00-beta-cli` tag (the stale `v02.08.00.50` beta
+port, never promoted) was pushed first. Then all three remote branches
+were deleted in one push, each with a `--force-with-lease` pinned to the
+tip above. The local `port-cli-v2.08.02` was deleted as well.
+
+Verified with `git ls-remote`: the only port branches left are `master`
+and `port-cli-v2.09.02`. The fork's unrelated remote branches were not
+touched.
 
 The `v20802` deps/build pair is still on disk as the consumer's rollback
 build.
