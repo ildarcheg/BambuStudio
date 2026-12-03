@@ -104,6 +104,15 @@ std::string fresh_temp_path(const std::string& suffix) {
     std::string path = oss.str();
     static std::once_flag atexit_once;
     std::call_once(atexit_once, [] {
+        // Construct the registry statics BEFORE registering the handler.
+        // Exit runs atexit handlers and static destructors in reverse order
+        // of registration/construction, so a static first constructed after
+        // std::atexit() is destroyed before the handler runs, and the
+        // handler would then lock a destroyed mutex. MSVC tolerates that;
+        // macOS libc++ throws system_error (EINVAL) and aborts the run after
+        // every test has passed.
+        temp_registry_mutex();
+        temp_registry();
         std::atexit(cleanup_recorded_temp_paths);
     });
     {
