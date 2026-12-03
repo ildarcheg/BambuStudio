@@ -1198,3 +1198,67 @@ build.
 Base tag: `v02.09.02.62` (`23a337589`). Rollback tag:
 `archive/v2.08.02-cli` (`a49bfacce`). Port branch (this entry):
 `port-cli-v2.09.02`.
+
+## 2026-12-03 — macOS arm64 build of the v02.09.02.62 port
+
+**Status: green on macOS.** The same `master` tree was built and tested
+on the Mac (Apple Silicon, CMake 4.3.2, Ninja, Apple clang 21 from
+Command Line Tools 27.0). It needed two source fixes. Both are latent
+issues the Windows build cannot hit.
+
+### Fixes
+
+- `65dfe49d4`: **`bambu-cli` is a plain executable on macOS.**
+  `BuildMac.sh` configures with `-DCMAKE_MACOSX_BUNDLE=ON`, which made
+  the CLI a `bambu-cli.app` bundle. The install rule from `e1951b955`
+  (`install(TARGETS bambu-cli RUNTIME DESTINATION .)`) is then a
+  configure error ("no BUNDLE DESTINATION"). The fix sets
+  `MACOSX_BUNDLE FALSE`. The Mac binary is now
+  `build/arm64/src/cli/bambu-cli`. This has no effect on Windows.
+- `0a448b011`: **`cli_tests` aborted at exit** (code 134, "mutex lock
+  failed") after every test had passed, so CTest failed `cli:all`. The
+  cause was in `fresh_temp_path()`: it registered its temp-path cleanup
+  with `std::atexit` before the cleanup's function-local mutex and
+  vector were first constructed. Those statics were therefore destroyed
+  before the handler ran. MSVC tolerates locking a destroyed mutex;
+  libc++ throws. The statics are now constructed before the handler is
+  registered. The hook came from `a1e166df1` (2026-07-15, under
+  `archive/v2.07.01-cli`), carried in by `07295de7b`.
+
+### Build environment (Mac)
+
+- **SDK trap.** Command Line Tools 27 point `MacOSX.sdk` at 27.0. Its
+  libc++ warns that deployment targets below 11.0 are unsupported, and
+  TBB builds with `-Werror`, so the deps build fails.
+  `deps/CMakeLists.txt` forces the deps target to 10.15, which means
+  `BuildMac.sh -t 11.0` does not help. Workaround: export
+  `SDKROOT=/Library/Developer/CommandLineTools/SDKs/MacOSX26.5.sdk` for
+  the deps build and for the slicer configure and build.
+- Deps rebuilt in `deps/build/arm64` (OpenMeshCraft, as on Windows).
+- CMake 4 needs `-DCMAKE_POLICY_VERSION_MINIMUM=3.5`, because
+  `src/clipper` and `tests/cpp17` still declare a minimum below 3.5.
+
+### Test counts
+
+- `cli_tests`: **471 cases / 4406 assertions, all green, clean exit**.
+  This matches Windows. `ctest -R cli:all` (random order) passed on 2
+  runs, plus one direct default-order run.
+- E2E smoke tests, all exit 0:
+  - A fresh project: `project init`, `plate add`, `object add`,
+    `config set` ×3 and `project info set --title`. `inspect` then
+    reported plates:2 objects:1 filaments:4, and the config values were
+    present in `Metadata/project_settings.config`.
+  - `project init --template` from the reference fixture, then
+    `inspect` → plates:1 objects:1 filaments:4.
+
+### Known gap (pre-existing, not fixed)
+
+`find_package` picks up `zstd` from a miniconda install and `Imath` from
+Homebrew, outside the deps bundle, and the binary links both
+dynamically. A copy of the build output runs on the build machine. The
+output of `cmake --install --component bambu-cli` does not start,
+because the install rewrites the rpath to `@executable_path/../Frameworks`
+and the dylibs are not staged. So on macOS, deploy by copying
+`build/arm64/src/cli/bambu-cli`. Fixing this means making the binary
+self-contained (linking the deps-bundle copies, or adding a macOS branch
+to the install's runtime-dependency walk).
