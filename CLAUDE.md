@@ -69,14 +69,14 @@ split-to-parts / merge-parts mesh-state errors throw a typed
 FROM Orca. The comment in `src/cli/io.cpp:284-310` is correct.
 
 ## Branch state (as of 2026-12-03)
-- **`port-cli-v2.09.02` is the `v02.09.02.62` port — built, tested and
-  deployed, but NOT yet promoted or pushed.** 2.09 went GA
-  (`v02.09.01.70` 2026-11-03, `v02.09.02.62` 2026-11-24). Same
+- **`port-cli-v2.09.02` is the `v02.09.02.62` port — built, tested,
+  deployed and signed off, but NOT yet promoted or pushed.** 2.09 went
+  GA (`v02.09.01.70` 2026-11-03, `v02.09.02.62` 2026-11-24). Same
   playbook: the ten `v02.08.02.61..master` commits cherry-picked
   verbatim onto the tag, zero `src/cli` / `tests/cli` changes, 471 /
-  4406 green, deps rebuilt (new required dep OpenMeshCraft). Pending:
-  open+slice sign-off in Bambu Studio 02.09.02.62, then promotion and
-  push. Rollback tag `archive/v2.08.02-cli` (`a49bfacce`) exists
+  4406 green, deps rebuilt (new required dep OpenMeshCraft).
+  `bcli_smoke.3mf` opened and SLICED in Bambu Studio 02.09.02.62
+  (2026-12-03). Only promotion and push remain. Rollback tag `archive/v2.08.02-cli` (`a49bfacce`) exists
   **locally only** — push it FIRST. Full record: the 2026-12-03 entry in
   `docs/cli/status.md`. Until promotion, the `master` bullets below
   still describe `origin/master`.
@@ -239,6 +239,11 @@ Every `C:\Users\ildarcheg\Documents\GitHub\...` path in older notes is
   covers the Step 15 final-state check only, not the per-step
   intermediate visuals
   (see the status.md entry for exactly what is and is not covered).
+  **The `v02.09.02.62` port was signed off the same way (2026-12-03)**
+  — opened and SLICED in Bambu Studio 02.09.02.62. Its artifacts in
+  `C:\Users\ildar\Documents\bambu-cli-signoff\v02.09.02.62\` also
+  include per-step snapshots (`step02_*` … `step07_*.3mf`), so the
+  intermediate visuals are now checkable, though not yet reviewed.
 - 2.08 mixed (virtual) filaments — `PlateData::mixed_filaments_info`
   and `ams_list` — are neither read nor written by the CLI. They
   survive a load/store round-trip untouched. Teaching the CLI about
