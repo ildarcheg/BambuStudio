@@ -305,12 +305,20 @@ Every `C:\Users\ildarcheg\Documents\GitHub\...` path in older notes is
   (`build_v20802\src\cli\Release`) — its `POST_BUILD` step mirrors the
   whole deps `bin/` dir, ~259 MB of which only 16.3 MB is reachable.
 - **macOS (2026-12-03):** the same tree builds and passes 471 / 4406
-  on Apple Silicon, but the install rule is Windows-only in effect.
-  The Mac binary links `zstd` / `Imath` from outside the deps bundle, so
-  the `cmake --install` output does not start there. Deploy by copying
-  `build/arm64/src/cli/bambu-cli`. Mac builds need `SDKROOT` pinned to
-  `MacOSX26.5.sdk` (CLT 27's SDK breaks TBB). Details are in the
-  macOS entry at the end of `docs/cli/status.md`.
+  on Apple Silicon. The same `cmake --install ... --component bambu-cli`
+  command stages a single self-contained `<prefix>/bambu-cli` there,
+  since every dependency is static. Two Apple-only pieces in
+  `src/cli/CMakeLists.txt` keep it that way, and neither should be
+  removed:
+  - `-dead_strip_dylibs` drops build-machine dylibs that supply no
+    symbols: Homebrew Imath via `FindOpenVDB.cmake`, and conda zstd via
+    the deps bundle's `boost_iostreams` config.
+  - An install-time guard fails the install if the staged binary loads
+    anything outside `/usr/lib` or `/System`.
+
+  Mac builds need `SDKROOT` pinned to `MacOSX26.5.sdk`, because the SDK
+  in Command Line Tools 27 breaks TBB. Details are in the macOS entry
+  at the end of `docs/cli/status.md`.
 - **Downstream consumer:** another local app expects the CLI at
   `C:\Users\ildar\Documents\bambu-cli-bin\bambu-cli.exe`. That directory
   is a plain `--prefix` target of the command above and was (re)created

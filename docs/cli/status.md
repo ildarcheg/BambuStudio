@@ -1251,14 +1251,56 @@ issues the Windows build cannot hit.
   - `project init --template` from the reference fixture, then
     `inspect` → plates:1 objects:1 filaments:4.
 
-### Known gap (pre-existing, not fixed)
+### Self-contained install on macOS (fixed the same day)
 
-`find_package` picks up `zstd` from a miniconda install and `Imath` from
-Homebrew, outside the deps bundle, and the binary links both
-dynamically. A copy of the build output runs on the build machine. The
-output of `cmake --install --component bambu-cli` does not start,
+The first Mac build linked two dylibs from outside the deps bundle:
+`libzstd` from a miniconda install (`@rpath/libzstd.1.dylib`) and
+`libImath-3_2` from Homebrew. The output of
+`cmake --install --component bambu-cli` died in `dyld` (exit 134),
 because the install rewrites the rpath to `@executable_path/../Frameworks`
-and the dylibs are not staged. So on macOS, deploy by copying
-`build/arm64/src/cli/bambu-cli`. Fixing this means making the binary
-self-contained (linking the deps-bundle copies, or adding a macOS branch
-to the install's runtime-dependency walk).
+(the GUI bundle's rpath, top-level `CMakeLists.txt`).
+
+**Root cause.** Neither dylib supplies a single symbol. `nm -m -u` lists
+no import from either; ld64 records every dylib on the link line by
+default. They reach the link line by two routes:
+
+- **Imath 3.** `cmake/modules/FindOpenVDB.cmake` (upstream, unchanged)
+  tries `find_package(Imath CONFIG)` before the deps bundle's static
+  IlmBase 2.5, and found Homebrew's. OpenVDB 8.2 uses its own
+  `openvdb::math::internal::half`, so nothing calls into Imath.
+- **zstd.** The deps bundle's `boost_iostreams-config.cmake` does
+  `find_dependency(zstd)`, because the deps build found a zstd (here
+  miniconda's) and built Boost's zstd filter. The CLI never uses that
+  filter, and `libblosc.a` carries its own zstd.
+
+**Fix.** Both changes are in `src/cli/CMakeLists.txt` and apply to
+Apple only:
+
+- `bambu-cli` links with `-dead_strip_dylibs`. The binary now loads only
+  `/usr/lib` and `/System` libraries. AppKit, bz2 and lzma dropped out
+  too, since they were unused as well.
+- **Install guard.** A macOS `install(CODE)` runs
+  `file(GET_RUNTIME_DEPENDENCIES)` on the staged copy. If it loads
+  anything outside `/usr/lib` and `/System/Library`, the install fails
+  with the offending names rather than staging a binary that cannot
+  start. The guard was checked both ways:
+  - Before the fix, it failed the install, naming the Homebrew Imath
+    (resolved) and `@rpath/libzstd.1.dylib` (unresolved).
+  - After the fix, the install passes.
+
+The macOS install stages 1 file, `<prefix>/bambu-cli` (63.7 MB). There
+is nothing else to stage, because every dependency is static. The
+staged copy was run from `/` under `env -i PATH=/usr/bin:/bin`:
+`--version`, the full smoke sequence above and `--json inspect`, all
+exit 0. `cli_tests` stayed green (471 / 4406, clean exit; CTest
+`cli:all` passed). The Mac deployment at `~/Documents/bambu-cli-bin/` is
+now installed with:
+
+```
+cmake --install build/arm64 --component bambu-cli --prefix ~/Documents/bambu-cli-bin
+```
+
+Not changed: `cli_tests` still lists Imath on its link line (it prints an
+ld version warning). It is never installed, so this is harmless. The deps
+bundle's Boost.Iostreams still depends on whatever zstd the deps build
+found. That matters only to a consumer that uses the zstd filter.
