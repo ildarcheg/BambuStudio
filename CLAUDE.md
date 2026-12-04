@@ -42,6 +42,23 @@ split-to-parts / merge-parts mesh-state errors throw a typed
 `--filament` is exit 1 like every other verb. auto-orient's
 `runtime_error → 7` override is the only one left.)
 
+## CLI conventions that are easy to break (since 2026-12-04, `bambu-cli 0.2.0`)
+- **STL placement:** `add_object_to_plate` calls
+  `center_around_origin(false)` on each loaded STL, as the GUI does on
+  import. `--translate` is the position of the part's bbox centre, and
+  rotation and scale pivot about it. Do not remove it: every committed
+  fixture STL is origin-centred, so only the generated off-centre boxes in
+  `tests/cli/unit/test_object_placement.cpp` notice.
+- **UTF-8 everywhere:** `main()` rebuilds argv as UTF-8
+  (`boost::nowide::args`) and calls `boost::nowide::nowide_filesystem()`.
+  Every path in `src/cli` is UTF-8, so never open a file with
+  `std::ifstream`, `mz_zip_reader_init_file` or a narrow `_sopen_s`. Use
+  `boost::nowide::ifstream` / `Slic3r::open_zip_reader` / wide calls.
+  `spawn_cli` passes UTF-16 args on Windows for the same reason.
+- **stdout is output only:** a Boost.Log sink sends libslic3r's log to
+  stderr, fatal-only unless `--verbose`. Without a sink, Boost.Log's
+  fallback prints to stdout and breaks `--json`.
+
 ## Sibling-fork divergences — LEGITIMATE, do not try to "fix"
 - **Profile storage:** Bambu reads `model.profile_info` directly via
   `store_bbs_3mf` (no metadata-item mirror). Orca mirrors into
@@ -131,8 +148,10 @@ FROM Orca. The comment in `src/cli/io.cpp:284-310` is correct.
   `port-cli-v2.09.02`. The fork's other remote branches (`v1.x`,
   `release/…`, `copilot/…`, `cross-project-convergence`, …) were left
   alone and are not part of this project's port hygiene.
-- Last `cli_tests` run: **471 cases / 4406 assertions, all green** on
-  the `v02.09.02.62`-ported tree (2 runs, 2026-12-03), identical to the
+- Last `cli_tests` run: **479 cases / 4488 assertions, all green** on
+  Windows (2 runs, 2026-12-04), after the three CLI fixes (`status.md`,
+  2026-12-04 entry): the 471 / 4406 baseline plus 8 new cases. Before
+  that: 471 / 4406 on the `v02.09.02.62`-ported tree (2 runs, 2026-12-03), identical to the
   `v02.08.02.61` tree (2 runs, one `--order rand`). The
   **447 / 4271** figure quoted in older notes is *stale*, not a
   regression — it was recorded at `486a702ad`, before the twelve
@@ -285,8 +304,9 @@ Every `C:\Users\ildarcheg\Documents\GitHub\...` path in older notes is
   and `ams_list` — are neither read nor written by the CLI. They
   survive a load/store round-trip untouched. Teaching the CLI about
   them is a FEATURE, not port scope.
-- `bambu-cli --verbose` is parsed but a no-op (intentional deferral —
-  see Phase F.1 entry in `status.md`).
+- `bambu-cli --verbose` (since 2026-12-04) shows libslic3r's log on
+  stderr at info level. There is still no per-stage progress output of
+  the CLI's own (the Phase F.1 deferral in `status.md`).
 - ~~No `install(TARGETS bambu-cli)`~~ — resolved 2026-08-24. The CLI now
   has install rules in the **`bambu-cli` component**
   (`src/cli/CMakeLists.txt`):
@@ -294,7 +314,8 @@ Every `C:\Users\ildarcheg\Documents\GitHub\...` path in older notes is
   stages 12 files / 16.3 MB — the exe plus the eight OCCT and three MSVC
   runtime DLLs it actually loads, resolved by
   `file(GET_RUNTIME_DEPENDENCIES)` at install time (not hardcoded).
-  On 2.09 it is **13 files / 17.1 MB**: `libgmp-10.dll` became a direct
+  On 2.09 it is **13 files / 17.1 MB** (17.2 MB from 0.2.0, which only
+  grew the exe): `libgmp-10.dll` became a direct
   import, and the walk picked it up with no rule change.
   Two traps worth remembering: a **bare `cmake --install` fails** — it
   runs every rule in the project, including the GUI's
@@ -305,7 +326,8 @@ Every `C:\Users\ildarcheg\Documents\GitHub\...` path in older notes is
   (`build_v20802\src\cli\Release`) — its `POST_BUILD` step mirrors the
   whole deps `bin/` dir, ~259 MB of which only 16.3 MB is reachable.
 - **macOS (2026-12-03):** the same tree builds and passes 471 / 4406
-  on Apple Silicon. The same `cmake --install ... --component bambu-cli`
+  on Apple Silicon (not yet re-run with the 2026-12-04 fixes; expect
+  479 / 4488). The same `cmake --install ... --component bambu-cli`
   command stages a single self-contained `<prefix>/bambu-cli` there,
   since every dependency is static. Two Apple-only pieces in
   `src/cli/CMakeLists.txt` keep it that way, and neither should be
@@ -325,7 +347,8 @@ Every `C:\Users\ildarcheg\Documents\GitHub\...` path in older notes is
   on 2026-08-24 — it did not survive the Windows reinstall. Re-run the
   install after any rebuild that the consumer should pick up; there is
   no automatic sync. **Since 2026-12-03 it holds the `v02.09.02.62`
-  build** (from `build_v20902`), matching `master`. To roll the
+  build** (from `build_v20902`): `bambu-cli 0.1.0`, from before the
+  2026-12-04 fixes, until it is redeployed. To roll the
   consumer back, re-run the install from `build_v20802`.
 - ~~Thumbnail passthrough compaction caveat~~ — resolved 2026-07-15:
   `rewrite_thumbnails` was eliminated entirely; thumbnails now travel as

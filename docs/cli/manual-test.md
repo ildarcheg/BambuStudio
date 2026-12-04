@@ -41,7 +41,7 @@ $stldir  = ".\tests\cli\fixtures\local\stls"
 ```
 
 **Expected:**
-- `--version` prints `bambu-cli 0.1.0` (exit 0).
+- `--version` prints `bambu-cli 0.2.0` (exit 0).
 - `--help` prints the subcommand list. The first line of the description reads
   `bambu-cli -- compose .3mf project files for Bambu Studio` (two hyphens, no
   em-dash). Exit 0.
@@ -456,8 +456,10 @@ Verifies the `parse_transform` integration: a manifest-specified
 
 **Pattern note:** `object.add` with a manual `translate` does NOT apply
 the default Z-drop (the drop only fires on the no-transform code path).
-The cube STL is origin-centered, so a bare `translate: {x: 80, y: 80}`
-puts the cube center at z=0 — half-below-bed. The realistic batch
+`translate` positions the centre of the part's bounding box (since
+2026-12-04, for any STL; before that only for origin-centred STLs like
+this cube), so a bare `translate: {x: 80, y: 80}` puts the cube centre at
+z=0 — half-below-bed. The realistic batch
 pattern is to follow `object.add` with `plate.drop-to-bed` (this is
 what the GUI's add-then-drop gizmo combination does). This step's
 manifest demonstrates that pattern.

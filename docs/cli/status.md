@@ -1376,3 +1376,118 @@ same `.bat` / VsDevCmd setup, VS-bundled CMake 3.31.6, and
 --prefix <scratch>` staged **13 files, 17,978,272 bytes (17.1 MB)**,
 the same file set as `bambu-cli-bin`. All 12 DLLs are byte-identical;
 `bambu-cli.exe` differs only by the link timestamp noted above.
+
+## 2026-12-04 — Three CLI fixes: placement, UTF-8 arguments, log output (`bambu-cli 0.2.0`)
+
+These came out of reviewing the agent guide for building 3MFs from STLs
+(`docs/cli/3mf-from-stl-guide.md`, added in the same change). Each was
+reproduced with the deployed binary before it was fixed. `--version` now
+prints `bambu-cli 0.2.0`, so a caller can tell a fixed binary from an old
+one.
+
+### 1. `object add` placed off-centre STLs wrongly
+
+- **Cause.** `load_stl` centres the mesh and keeps the STL's bounding-box
+  centre `c` in the volume offset. The GUI then calls
+  `ModelObject::center_around_origin()` on import (`Plater.cpp`), which
+  moves `c` out of the volume. The CLI never did, and computed placement
+  from the centred mesh. So `c` was silently added to every pose:
+  - auto mode: the part sat off the plate centre by `c.xy` and floated by
+    `c.z` (an STL modelled on z=0 floated by half its height);
+  - manual mode: rotation and scale pivoted about the STL origin, and the
+    off-bed check tested a box that was not where the part went. A part
+    could pass the check and still land off its plate.
+  The committed fixture STLs are all origin-centred, which hid it. Most
+  real exports are not: in a sample of 60 abox STLs, 31 were off-centre in
+  XY and most sat well away from z=0.
+- **Fix** (`src/cli/project_ops.cpp`, `add_object_to_plate`). Call
+  `center_around_origin(false)` on the scratch object after `load_stl`, as
+  the GUI does, then `invalidate_bounding_box()`: `ModelObject::translate`
+  leaves the raw-mesh bbox cache stale, and the deep copies inherit it. The
+  bbox now comes from `raw_mesh_bounding_box()`.
+- **New semantics.** Auto mode: centred on the plate and resting on the
+  bed, whatever the STL origin. Manual mode: `translate` is where the
+  centre of the part's bbox goes, and `rotate` / `scale` act about that
+  centre. The instance matrix is still T·R·S, as the M6 spec says, and the
+  off-bed check (scaled footprint before rotation) now measures the real
+  placement. The `--translate` / `--rotate` / `--scale` help says so.
+- **abox A/B.** Seven real kits (abox, bbox, cbox, dbox, sbox; 125 parts)
+  were built through abox's own `threemf_builder.build_3mf` with the old
+  and the new binary. Every part kept its plate, and every world bbox
+  matched to within 0.0046 mm. abox always finishes with drop-to-bed,
+  center or arrange, and its manual parts sit at the bed centre, so its
+  output does not change.
+
+### 2. Non-ASCII command-line arguments failed on Windows
+
+- **Cause.** `main(int, char**)` receives the ANSI code page. A title with
+  an en dash or `×` was stored as invalid UTF-8, and the post-save guard
+  then failed to re-load it: exit 8 (the Phase G symptom). Characters
+  outside the code page were lost outright. Paths with such characters
+  could not be opened at all.
+- **Fix.**
+  - `src/cli/main.cpp`: `boost::nowide::args` rebuilds `argc` / `argv` as
+    UTF-8 from the UTF-16 command line, and
+    `boost::nowide::nowide_filesystem()` makes `boost::filesystem::path`
+    read narrow strings as UTF-8. Both are what the GUI does at startup.
+    `TMPDIR` is read with `boost::nowide::getenv`.
+  - Every narrow file open in `src/cli` now takes UTF-8:
+    - four `std::ifstream`s became `boost::nowide::ifstream`;
+    - two `mz_zip_reader_init_file` calls (miniz's ANSI `fopen`) became
+      `Slic3r::open_zip_reader` / `close_zip_reader`;
+    - `flush_to_disk` uses `_wsopen_s`.
+  - The thumbnail guard's comment claimed `open_zip_reader` "may fail on
+    8.3 shortname paths in TEMP". An 8.3 path is ASCII, and the rest of
+    the guard already used `open_zip_reader` on the same paths. The
+    comment and its echo in `commands/project.cpp` are gone.
+- **Tests.** `spawn_cli` now hands args to `CreateProcessW` as UTF-16, the
+  way a shell does. Before, it passed narrow args, which went through the
+  ANSI code page and came back intact by accident: that is why commit
+  `cddaaa4b4` found the argv bug impossible to reproduce. The two existing
+  non-ASCII e2e cases now exercise the real path.
+
+### 3. A libslic3r log line corrupted `--json` stdout
+
+- **Cause.** No Boost.Log sink was installed, so Boost.Log's fallback sink
+  printed every record to **stdout**. `plate arrange` logs an error
+  record (no resources dir in the CLI), so `json.loads(stdout)` failed.
+- **Fix** (`src/cli/main.cpp`). A synchronous `text_ostream_backend` sink
+  on `std::clog` (stderr), formatted as `bambu-cli: [<severity>] <msg>`.
+  The default level is fatal-only. `--verbose`, until now a hidden no-op,
+  raises it to info and is listed in `--help`. Like `--json`, it must come
+  before the command group.
+
+### Verification (Windows, `build_v20902`)
+
+- Build: `bambu-cli` and `cli_tests`, `--parallel 2`, no `LNK4088`.
+- `cli_tests`: **479 cases / 4488 assertions, all green, exit 0**, twice.
+  That is the 471 / 4406 baseline plus eight new cases:
+  - `unit/test_object_placement.cpp` (5): auto, translate, rotate+scale
+    about the centre, the off-bed check, and a save/load round trip, all
+    with generated off-centre boxes;
+  - `e2e/test_cli_utf8_and_logging.cpp` (3): non-ASCII paths and names on
+    the command line, and clean `--json` stdout with and without
+    `--verbose`.
+  No `bambu_cli_test_*` left in `%TEMP%`.
+- **Red checks.**
+  - The new and updated e2e cases, run against the old 0.1.0 exe: 5 of 5
+    fail, the em-dash title with `invariant_violation` as in Phase G.
+  - The placement unit tests on the old placement code: 4 of 5 fail. For
+    example, the raised corner box came out centred at (148, 138) with its
+    bottom at z = 35. The round-trip case passes either way by design.
+- **Guide checks** through the installed exe:
+  - the `where.py` world-bbox report shows every part on the bed and on
+    its plate, and an auto-added raised corner box lands exactly on the
+    plate centre;
+  - `--json project apply` with `plate.arrange` gives one JSON document
+    on stdout and an empty stderr;
+  - from PowerShell, a Cyrillic / `×` folder, an en-dash file name and a
+    `×` / en-dash / umlaut title round-trip exactly.
+- Install: `cmake --install build_v20902 --config Release --component
+  bambu-cli --prefix <scratch>` stages **13 files, 18,008,992 bytes**. It
+  is the same file set as before, with all 12 DLLs byte-identical; only
+  `bambu-cli.exe` grew, by 30,720 bytes.
+- **Not done.**
+  - `bambu-cli-bin` (the downstream consumer) still holds 0.1.0 and has
+    not been redeployed.
+  - macOS has not been rebuilt or re-run with these changes.
