@@ -1487,8 +1487,9 @@ one.
   bambu-cli --prefix <scratch>` stages **13 files, 18,008,992 bytes**. It
   is the same file set as before, with all 12 DLLs byte-identical; only
   `bambu-cli.exe` grew, by 30,720 bytes.
-- **Not done.** The Windows `bambu-cli-bin` (the downstream consumer)
-  still holds 0.1.0 and has not been redeployed.
+- **Deployed 2026-12-04** to the Windows `bambu-cli-bin` (the downstream
+  consumer): 13 files, 18,008,992 bytes, only `bambu-cli.exe` changed.
+  The 0.1.0 copy is kept in `bambu-cli-bin.0.1.0`.
 
 ### Verification (macOS, `build/arm64`)
 

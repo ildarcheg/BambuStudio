@@ -347,10 +347,12 @@ Every `C:\Users\ildarcheg\Documents\GitHub\...` path in older notes is
   is a plain `--prefix` target of the command above and was (re)created
   on 2026-08-24 — it did not survive the Windows reinstall. Re-run the
   install after any rebuild that the consumer should pick up; there is
-  no automatic sync. **Since 2026-12-03 it holds the `v02.09.02.62`
-  build** (from `build_v20902`): `bambu-cli 0.1.0`, from before the
-  2026-12-04 fixes, until it is redeployed. To roll the
-  consumer back, re-run the install from `build_v20802`.
+  no automatic sync. **Since 2026-12-04 it holds `bambu-cli 0.2.0`**,
+  the `v02.09.02.62` build from `build_v20902` with the 2026-12-04
+  fixes. The 0.1.0 it held before is kept in
+  `C:\Users\ildar\Documents\bambu-cli-bin.0.1.0` for rollback: copy it
+  back over `bambu-cli-bin`. To roll the consumer back to the 2.08
+  build, re-run the install from `build_v20802`.
 - ~~Thumbnail passthrough compaction caveat~~ — resolved 2026-07-15:
   `rewrite_thumbnails` was eliminated entirely; thumbnails now travel as
   decoded RGBA through `store_bbs_3mf`'s own thumbnail path (see
