@@ -1,43 +1,32 @@
 # Making Bambu Studio .3mf projects from STL files
 
-How this project turns STL parts into ready-to-print Bambu Studio project
-files (`.3mf`):
+How any project turns STL parts into ready-to-print Bambu Studio project
+files (`.3mf`) with `bambu-cli`:
 
 * named plates;
 * parts placed on the bed;
 * filament slots;
-* print settings;
+* print settings, project-wide and per part;
 * project title, description and pictures.
 
-The method is the one the abox ammo-box project has shipped for over a
-thousand kits. Copy its builder and adapt it; don't re-derive it.
-
-* Module: `source_boxgen_v2/foundation/threemf_builder.py` (about 290 lines,
-  plain python3, no Blender). Tests: `tests/test_threemf_builder.py`.
-* abox is at `~/Documents/abox` on both machines:
-  `/Users/ildarcheg/Documents/abox` on the Mac,
-  `C:\Users\ildar\Documents\abox` on Windows.
-* The module imports `bambu_cli_path()` from `foundation/paths.py`. Copy that
-  function too, with the two default-path constants it returns
-  (`_BAMBU_CLI_MACOS_LINUX`, `_BAMBU_CLI_WINDOWS`).
-* The module has abox's settings built in:
-  `PROJECT_OVERRIDES = {"wall_generator": "arachne"}`. That was abox's owner's
-  decision. Replace it with this project's owner's choice, or with nothing.
+The last section is a tested Python module (standard library only) that does
+all of this. Copy it into your project as `bambu3mf.py` and call it; the
+sections before it explain what it does and why.
 
 ## The tool: bambu-cli
 
-* **What it is.** A custom command-line tool built from a fork of Bambu
-  Studio 02.09.02.62. It loads and saves through Bambu's own 3MF code, so the
+* **What it is.** A command-line tool built from a fork of Bambu Studio
+  02.09.02.62. It loads and saves through Bambu's own 3MF code, so the
   output is a real Bambu Studio project: plates, filament slots and
   per-object settings survive.
 * **Where it is.** `~/Documents/bambu-cli-bin/bambu-cli` on the Mac,
-  `bambu-cli.exe` in the same folder on Windows. The copied
-  `bambu_cli_path()` lets a `BAMBU_CLI` environment variable override the
-  path; that is the builder's convention, not a CLI option.
-  `bambu-cli --version` prints `bambu-cli 0.2.0`. If it prints `0.1.0`,
-  the binary predates the 2026-12-04 fixes this guide assumes: parts are
-  placed wrongly, `--json` output can be broken by a log line, and non-ASCII
-  arguments fail on Windows. Ask the owner to update it.
+  `~/Documents/bambu-cli-bin/bambu-cli.exe` on Windows. The module below
+  uses that path unless a `BAMBU_CLI` environment variable names another;
+  that is the module's convention, not a CLI option.
+* **Version.** `bambu-cli --version` must print `bambu-cli 0.2.0` or later.
+  `0.1.0` predates fixes this guide relies on: parts are placed wrongly,
+  `--json` output can be broken by a log line, and non-ASCII arguments fail
+  on Windows. Ask the owner to update it.
 * **Discovering it.** Every subcommand has `--help`. The groups are
   `project`, `plate`, `object`, `config` and `inspect`.
 * **Machine-readable output.** Put `--json` before the group:
@@ -46,21 +35,22 @@ thousand kits. Copy its builder and adapt it; don't re-derive it.
     `data` object.
   * Failure prints one on stderr with `"status": "error"` and a `code`. For
     `apply` it also has the failing `step` number and `op`.
-* **Don't hand-build projects.** Don't hand-write 3MF XML or zips, and don't
-  build Bambu projects with trimesh or lib3mf. Those produce a plain 3MF with
-  no plates, slots or settings. Use them only to read STLs for checks.
 * **Logging.** stdout carries only the command's own output, so
   `json.loads(stdout)` works. Bambu's internal log is off by default.
   `--verbose` (before the group, like `--json`) prints it to stderr, as lines
   starting `bambu-cli: [`. Some of those lines say `[error]` on a successful
   run (for example `plate.arrange` reports a missing `filament_info.json`):
   judge success by the exit code only.
+* **Don't hand-build projects.** Don't hand-write 3MF XML or zips, and don't
+  build Bambu projects with trimesh or lib3mf. Those produce a plain 3MF with
+  no plates, slots or settings. Use such libraries only to read STLs for
+  checks.
 
 ## Templates: settings live in a file the owner makes
 
 Every `.3mf` starts as a clone of a template made by hand in Bambu Studio.
 The template carries the printer, nozzle, process and filament slots, so code
-never re-creates those settings.
+never re-creates those settings. The CLI cannot make a project without one.
 
 To make a template (the owner does this once per printer):
 
@@ -68,10 +58,12 @@ To make a template (the owner does this once per printer):
 2. Pick the printer and nozzle (for example Bambu Lab A1, 0.4 nozzle) and the
    process (for example 0.20mm Standard).
 3. Set up the filament slots you'll use.
-4. Add a cube primitive and rename it exactly `Cube_To_Be_Deleted`.
-5. Leave the plate name blank. The manifest renames it with `"from": ""`.
-6. Save it as `templates/<printer>_template.3mf` (a few tens of KB; abox's is
-   26 KB) and commit it.
+4. Add any small placeholder object, for example a cube. The build removes
+   every object the template holds, so its name doesn't matter.
+5. Keep exactly one plate. Its name doesn't matter either; the build renames
+   it.
+6. Save it in the project, for example as `templates/<printer>_template.3mf`
+   (a few tens of KB), and commit it.
 
 Rules:
 
@@ -81,8 +73,7 @@ Rules:
   X1C beds are 256 × 256 mm; the A1 mini bed is 180 × 180 mm.
 * An agent never creates or edits a template. If one is missing or wrong,
   ask the owner.
-* Read a template's settings with the CLI. This works on both machines and
-  needs no unzip:
+* Read a template's settings with the CLI:
 
   ```
   bambu-cli config list <template>.3mf
@@ -94,18 +85,11 @@ Rules:
   `filament_colour=#00AE42;#FFFF00;…`,
   `filament_settings_id="Bambu PLA Basic @BBL A1";"…"`. `printable_area` is
   the bed's corner points: `0x0,256x0,256x256,0x256`. The useful keys:
-  * `printer_settings_id`
-  * `print_settings_id`
-  * `filament_settings_id`
-  * `filament_colour`
-  * `nozzle_diameter`
-  * `printable_area`
-  * `printable_height`
-
-  The abox template reads:
-  * printer `Bambu Lab A1 0.4 nozzle`, process `0.20mm Standard @BBL A1`;
-  * four slots of `Bambu PLA Basic @BBL A1` (green, yellow, red, blue);
-  * 15% infill, a 256 × 256 bed, and `wall_generator=classic`.
+  * `printer_settings_id`, `print_settings_id`, `filament_settings_id`
+  * `filament_colour`, `nozzle_diameter`
+  * `printable_area`, `printable_height`
+* `bambu-cli object list <template>.3mf` and `bambu-cli plate list
+  <template>.3mf` show the placeholder and the plate.
 
 ## Composing: one `project apply` call with a JSON manifest
 
@@ -122,25 +106,27 @@ bambu-cli project apply <template>.3mf --manifest <manifest.json> --output <out>
   template is untouched.
 * The manifest is strict. Unknown ops, unknown or misspelled fields, and
   setting values that aren't strings are all rejected.
-* Run `--dry-run` first when you use an operation for the first time. It
-  applies everything in memory and reports the same errors, without saving.
+* `--dry-run` applies everything in memory and reports the same errors,
+  without writing anything. Use it when you try an operation for the first
+  time.
 
-Example manifest (tested 2026-12-04; every part ends up on the bed and on
-its own plate):
+Example manifest, for a template whose placeholder is `Cube_To_Be_Deleted`
+on a blank-named plate (tested 2026-12-04; every part ends up on the bed and
+on its own plate):
 
 ```
 {"version": 1, "operations": [
   {"op": "object.remove", "name": "Cube_To_Be_Deleted"},
-  {"op": "plate.rename", "from": "", "to": "Frame left"},
-  {"op": "object.add", "plate": "Frame left", "stl": "/abs/path/frame_left.stl", "name": "frame_left", "filament": 1},
-  {"op": "config.set", "object": "frame_left", "values": {"wall_loops": "3"}},
+  {"op": "plate.rename", "from": "", "to": "Frame"},
   {"op": "plate.add", "name": "Corners"},
+  {"op": "object.add", "plate": "Frame", "stl": "/abs/path/frame.stl", "name": "frame", "filament": 1},
+  {"op": "config.set", "object": "frame", "values": {"wall_loops": "3"}},
   {"op": "object.add", "plate": "Corners", "stl": "/abs/path/corner.stl", "name": "corner_a"},
   {"op": "object.add", "plate": "Corners", "stl": "/abs/path/corner.stl", "name": "corner_b",
    "rotate": {"x": 180}, "translate": {"x": 128, "y": 128}},
 
-  {"op": "object.auto-orient", "name": "frame_left"},
-  {"op": "plate.center", "plate": "Frame left"},
+  {"op": "object.auto-orient", "name": "frame"},
+  {"op": "plate.center", "plate": "Frame"},
   {"op": "object.auto-orient", "name": "corner_a"},
   {"op": "plate.drop-to-bed", "plate": "Corners"},
   {"op": "plate.arrange", "plate": "Corners"},
@@ -161,22 +147,22 @@ The ops:
 
 ### Order matters
 
-1. Geometry first:
-   * Remove the placeholder.
-   * Rename the template's blank plate to your first plate.
-   * For each later plate: `plate.add`, its `object.add`s, then any
-     per-object `config.set`.
-2. Placement after every plate exists. Plates sit on a grid with
-   `ceil(sqrt(plate count))` columns, so a plate's position depends on the
-   final total.
-   * A part's position is computed from the plate count at the moment it is
-     placed. Placing parts before all plates exist puts them off their
-     plates.
-   * In a 5-plate test, plate 3's part was centred before plates 4 and 5
-     were added, and it ended up off its plate.
-   * Every plate therefore needs its own placement op after the last
-     `plate.add`, even when its parts look fine.
-3. Project-level `config.set` last.
+Plates sit on a grid with `ceil(sqrt(plate count))` columns, so a plate's
+position depends on the final number of plates. A part's position is
+computed from the plate count at the moment it is placed.
+
+1. **Geometry:**
+   * Remove the template's placeholder object(s).
+   * Rename the template's plate to your first plate.
+   * Add every other plate (`plate.add`) before the first `object.add`.
+   * Add the parts, each followed by its per-part `config.set`, if any.
+2. **Placement**, once every plate exists: one placement op per plate (see
+   below), even when its parts already look right.
+3. **Project-wide `config.set`** last.
+
+If plates are added between parts instead, earlier parts end up off their
+plates unless step 2 runs. In a 5-plate test, plates 3 and 4's parts landed
+on other plates' cells.
 
 ### Placement
 
@@ -195,23 +181,21 @@ one.
   * A missing `z` is 0, which sinks the part halfway into the bed: follow
     with `plate.drop-to-bed`.
   * Without `translate` the centre goes to the plate's corner and `add`
-    fails with `placement_failure` (exit 9). Use the bed centre:
-    `{x: 128, y: 128}` on a 256 mm bed, `{x: 90, y: 90}` on the A1 mini.
+    fails with `placement_failure` (exit 9). Use the bed centre, from
+    `printable_area`: `{x: 128, y: 128}` on a 256 mm bed.
   * `add` checks that the part is on the bed, using its scaled footprint
     before rotation, centred on `translate`. At the bed centre this passes
     for any part whose unrotated footprint fits the bed.
 
-Then, for each plate, after the last `plate.add` (see "Order matters"):
+Then, for each plate, in the placement step:
 
 1. **Orientation**, one of:
    * The STL's own: nothing to do.
    * `object.auto-orient`. It picks the orientation and rests the part on
-     the bed.
-     * It may flip a part; in abox it turned one 180° about X.
-     * It does **not** centre the part.
-   * Manual: `rotate` and `translate` on the part's `object.add` (in the
-     geometry step), then `plate.drop-to-bed` for its plate here. Don't
-     auto-orient the part afterwards; that would re-pick the orientation.
+     the bed. It may flip a part upside down. It does **not** centre it.
+   * Manual: `rotate` and `translate` on the part's `object.add`, then
+     `plate.drop-to-bed` for its plate. Don't auto-orient that part; it
+     would re-pick the orientation.
 2. **Put it on its plate**:
    * One part on the plate: `plate.center` (moves it in XY only).
    * Several parts: `plate.arrange`, like the GUI's Arrange button. Never use
@@ -219,9 +203,8 @@ Then, for each plate, after the last `plate.add` (see "Order matters"):
      up stacked in one spot.
    * `plate.arrange` may rotate parts about Z and keeps their height. If the
      parts don't fit, it fails with `placement_failure`.
-   * abox ships one part per plate. Multi-part plates with `plate.arrange`
-     built cleanly in a 2026-12-04 test, but nobody has looked at one in
-     Bambu Studio yet. Check it there before relying on it.
+   * Multi-part plates built cleanly in tests, but none has been looked at
+     in Bambu Studio yet. Check the first one there.
 
 Other placement notes:
 
@@ -229,13 +212,13 @@ Other placement notes:
   Follow it with `plate.arrange`. Any op that names them then acts on all
   the copies.
 * **Paths.** Make STL paths absolute, with forward slashes
-  (`Path(p).as_posix()`).
-  * A relative path is resolved against the manifest's folder, which is a
-    temp folder here.
-  * Forward slashes also avoid JSON backslash escaping, and the same manifest
-    then works on the Mac and on Windows.
-* **The manifest file.** Write it to a temp file and delete it afterwards. If
-  `apply` fails, print the manifest in the error message.
+  (`Path(p).resolve().as_posix()`).
+  * A relative path is resolved against the manifest's folder, not the
+    current directory.
+  * Forward slashes also avoid JSON backslash escaping, so the same manifest
+    works on the Mac and on Windows.
+* **The manifest file.** Write it to a temp file (UTF-8) and delete it
+  afterwards. If `apply` fails, include the manifest in the error message.
 
 ## Settings
 
@@ -250,8 +233,6 @@ Other placement notes:
   * The CLI only marks process-tab keys as user changes. Filament and printer
     keys set this way are untested in Bambu Studio; put those in the
     template instead.
-  * abox sets `wall_generator=arachne` for every kit. That was abox's
-    owner's decision.
 * **Per part:** `config.set` with `"object": "<name>"`. It overrides the
   project value for that part only, for example `wall_loops` or
   `sparse_infill_density`. It applies to every object with that name.
@@ -259,7 +240,7 @@ Other placement notes:
   * The slot must exist in the template; out of range is exit 1.
   * Without `filament`, the part uses slot 1.
 * Don't invent print settings. The owner decides them; record each decision
-  in this project's notes.
+  in the project's notes.
 
 ## Project metadata (separate calls, after `apply`)
 
@@ -284,13 +265,13 @@ Other placement notes:
   * Write a literal ampersand as `&amp;`.
   * `project info show` returns exactly the string you passed, so tests can
     assert it without opening the program.
-* **Non-ASCII text** works everywhere: in command-line arguments (title,
-  description, license, copyright), in file and folder paths, and in
-  manifest names. Pass it as ordinary Unicode strings; the CLI stores UTF-8.
+* **Non-ASCII text** works everywhere: in command-line arguments, in file
+  and folder paths, and in manifest names. Pass ordinary Unicode strings;
+  the CLI reads and writes UTF-8. From Python, read its output with
+  `encoding="utf-8"` (on Windows the default would be the ANSI code page).
 * **Missing images.** The CLI fails on a missing or non-PNG/JPEG image
-  (exit 4). Check that each image exists before passing it. If it doesn't,
-  warn, skip it and carry on. That is abox's policy: metadata never blocks a
-  build.
+  (exit 4). Check that each image exists first. If it doesn't, warn, skip
+  it and carry on: metadata should never block a build.
 
 ## Verify every build
 
@@ -317,8 +298,10 @@ Other placement notes:
        A key you set to its built-in default drops out of that list:
        `wall_generator=arachne` is one, since Arachne is the default.
      * To check your own keys, look them up by name in the full list.
-   * No CLI command reports where parts sit. The Bambu Studio check below is
-     what catches a part that is off the bed or off its plate.
+   * **Where parts sit.** No CLI command reports it. `check_positions()` in
+     the module below reads the saved file and reports any part that is not
+     resting on z=0, lies outside its plate, or (alone on its plate) is not
+     centred. Expect an empty list.
 3. The first build from a new template, or any new kind of layout, gets
    opened in Bambu Studio and sliced before anyone calls it done. Check:
    * every part sits on the bed, inside its plate, not sunk or floating;
@@ -344,21 +327,322 @@ Exit codes:
 | 9 | `placement_failure` | manual `object.add` off the bed; `plate.arrange` can't fit the parts |
 
 On failure, raise with the exit code, the command, stdout, stderr and the
-manifest, as abox's `_run` does.
+manifest.
 
 ## Rules
 
 * **Never overwrite a template.** Always pass `--output`, and keep output
   files in an output folder, not next to the templates.
-* **Names:** give each part one stable, unique name. Use it as both the
-  object name and the plate name (or a plate name derived from it).
+* **Names:** give each part one stable, unique name, and each plate a
+  unique name (the part's name, or one derived from it, works well).
   * Rebuilds then produce the same structure every time.
   * The CLI does not reject a duplicate object name. Two parts with one name
     are silently treated as a group by every later op.
-* **Time out each call.** abox allows 600 s per call. A real `apply` or
-  `inspect` takes a few seconds, so a hang means something is wrong.
+* **Time out each call.** Allow 600 s. A real `apply` or `inspect` takes a
+  few seconds, so a hang means something is wrong.
 * **Parallel runs:** builds of different output files can run at the same
   time; each run stages its files in its own temp folder. Never run two
   calls against the same file.
 * **Rebuilds:** a rebuild is a fresh `apply` from the template, never a patch
   on top of an old output.
+
+## Reference module: `bambu3mf.py`
+
+Tested 2026-12-04 with `bambu-cli 0.2.0` on macOS. The test covered:
+
+* auto-placed, manually rotated, auto-oriented and two-part plates;
+* per-part and project settings;
+* non-ASCII names and paths;
+* metadata;
+* every error path.
+
+Use:
+
+```python
+from bambu3mf import build, set_metadata, check_positions
+
+plates = [
+    {"name": "Base", "parts": [{"stl": "stl/base.stl", "name": "base",
+                                "config": {"wall_loops": "3"}}]},
+    {"name": "Lid", "parts": [{"stl": "stl/lid.stl", "name": "lid",
+                               "rotate": {"x": 180}, "filament": 2}]},
+    {"name": "Clips", "parts": [{"stl": "stl/clip.stl", "name": "clip_a"},
+                                {"stl": "stl/clip.stl", "name": "clip_b"}]},
+]
+out = build("templates/a1_template.3mf", "out/box.3mf", plates)
+set_metadata(out, title="Box", description="<p>Three plates.</p>",
+             cover="images/cover.png")
+problems = check_positions(out)
+assert not problems, problems
+```
+
+What `build()` does:
+
+* It removes every object in the template, renames its plate and adds the
+  other plates before any part.
+* Each plate then gets its placement op: `plate.center` for one part,
+  `plate.arrange` for several. Rotated parts also get `plate.drop-to-bed`,
+  and parts marked `"auto_orient": True` get `object.auto-orient` first.
+* `project_config` is set last.
+* It verifies the plate and object counts and every part's plate.
+* `dry_run=True` checks the manifest without writing anything.
+
+```python
+"""Build Bambu Studio .3mf projects from STL files with bambu-cli.
+
+Standard library only. build() composes the whole project in one
+`project apply`; check_positions() reads the saved file back and reports
+any part that is off the bed or off its plate.
+"""
+from __future__ import annotations
+
+import json
+import math
+import os
+import re
+import subprocess
+import tempfile
+import xml.etree.ElementTree as ET
+import zipfile
+from pathlib import Path
+
+CLI = Path(os.environ.get("BAMBU_CLI") or Path.home() / "Documents" / "bambu-cli-bin"
+           / ("bambu-cli.exe" if os.name == "nt" else "bambu-cli"))
+TIMEOUT = 600  # seconds per call; a real call takes a few seconds
+
+
+class BambuCliError(RuntimeError):
+    pass
+
+
+def run(*args) -> str:
+    """Run bambu-cli and return stdout. Raise BambuCliError on failure."""
+    cmd = [str(CLI)] + [str(a) for a in args]
+    try:
+        p = subprocess.run(cmd, capture_output=True, encoding="utf-8", timeout=TIMEOUT)
+    except subprocess.TimeoutExpired:
+        raise BambuCliError(f"timed out after {TIMEOUT}s: {cmd}") from None
+    if p.returncode != 0:
+        raise BambuCliError(f"exit {p.returncode}: {cmd}\n"
+                            f"--- stdout ---\n{p.stdout}--- stderr ---\n{p.stderr}")
+    return p.stdout
+
+
+def run_json(*args) -> dict:
+    """Run with --json (it goes before the group) and return the `data` object."""
+    return json.loads(run("--json", *args))["data"]
+
+
+def read_config(path) -> dict:
+    """Every key=value setting of a .3mf, as strings."""
+    out = {}
+    for line in run("config", "list", path).splitlines():
+        key, sep, value = line.partition("=")
+        if sep:
+            out[key] = value
+    return out
+
+
+def bed(path) -> tuple:
+    """(x0, y0, x1, y1) of the printable area, from `printable_area`."""
+    pts = [tuple(map(float, p.split("x")))
+           for p in read_config(path)["printable_area"].split(",")]
+    xs, ys = [p[0] for p in pts], [p[1] for p in pts]
+    return min(xs), min(ys), max(xs), max(ys)
+
+
+def build(template, out, plates, project_config=None, dry_run=False) -> Path:
+    """Compose `out` from `template`. One plate per entry in `plates`:
+
+    {"name": "Lid", "parts": [{"stl": "lid.stl", "name": "lid",
+                               "filament": 2,                 # optional, 1-based
+                               "rotate": {"x": 180},          # optional, degrees
+                               "auto_orient": True,           # optional
+                               "config": {"wall_loops": "3"}  # optional
+                               }]}
+    """
+    template, out = Path(template), Path(out)
+    if out.resolve() == template.resolve():
+        raise ValueError("out must not be the template")
+    plate_names = [p["name"] for p in plates]
+    parts = [q for p in plates for q in p["parts"]]
+    part_names = [q["name"] for q in parts]
+    if not plates or any(not p["parts"] for p in plates):
+        raise ValueError("every plate needs at least one part")
+    if len(set(plate_names)) != len(plate_names) or len(set(part_names)) != len(part_names):
+        raise ValueError(f"names must be unique: {plate_names} {part_names}")
+    for q in parts:
+        if not Path(q["stl"]).is_file():
+            raise FileNotFoundError(q["stl"])
+    first = run_json("plate", "list", template)["plates"]
+    if len(first) != 1:
+        raise BambuCliError(f"template must have exactly one plate, has {first}")
+    x0, y0, x1, y1 = bed(template)
+    centre = {"x": (x0 + x1) / 2, "y": (y0 + y1) / 2}
+
+    # 1. Geometry: clear the template, create every plate, then add the parts.
+    placeholders = dict.fromkeys(o["name"] for o in run_json("object", "list", template)["objects"])
+    ops = [{"op": "object.remove", "name": n} for n in placeholders]
+    if first[0] != plates[0]["name"]:
+        ops.append({"op": "plate.rename", "from": first[0], "to": plates[0]["name"]})
+    ops += [{"op": "plate.add", "name": p["name"]} for p in plates[1:]]
+    for p in plates:
+        for q in p["parts"]:
+            op = {"op": "object.add", "plate": p["name"], "name": q["name"],
+                  "stl": Path(q["stl"]).resolve().as_posix()}
+            if q.get("filament"):
+                op["filament"] = int(q["filament"])
+            if q.get("rotate"):
+                op["rotate"] = q["rotate"]
+                op["translate"] = centre   # manual mode needs an on-bed position
+            ops.append(op)
+            if q.get("config"):
+                ops.append({"op": "config.set", "object": q["name"],
+                            "values": {k: str(v) for k, v in q["config"].items()}})
+    # 2. Placement, once every plate exists.
+    for p in plates:
+        for q in p["parts"]:
+            if q.get("auto_orient") and not q.get("rotate"):
+                ops.append({"op": "object.auto-orient", "name": q["name"]})
+        if any(q.get("rotate") for q in p["parts"]):
+            ops.append({"op": "plate.drop-to-bed", "plate": p["name"]})
+        ops.append({"op": "plate.arrange" if len(p["parts"]) > 1 else "plate.center",
+                    "plate": p["name"]})
+    # 3. Project-wide settings last.
+    if project_config:
+        ops.append({"op": "config.set",
+                    "values": {k: str(v) for k, v in project_config.items()}})
+
+    manifest = json.dumps({"version": 1, "operations": ops}, ensure_ascii=False, indent=1)
+    fd, manifest_path = tempfile.mkstemp(suffix=".manifest.json")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(manifest)
+        args = ["project", "apply", template, "--manifest", manifest_path, "--output", out]
+        try:
+            run(*args, *(["--dry-run"] if dry_run else []))
+        except BambuCliError as exc:
+            raise BambuCliError(f"{exc}\n--- manifest ---\n{manifest}") from None
+    finally:
+        os.unlink(manifest_path)
+    if dry_run:
+        return out
+
+    counts = run_json("inspect", out)
+    got = {(o["name"], o["plate"]) for o in run_json("object", "list", out)["objects"]}
+    want = {(q["name"], p["name"]) for p in plates for q in p["parts"]}
+    if counts["plate_count"] != len(plates) or got != want:
+        raise BambuCliError(f"verification failed for {out}: {counts} {sorted(got)}")
+    return out
+
+
+def set_metadata(out, title="", description="", license="", copyright="",
+                 cover=None, gallery=()) -> None:
+    """Project tab info. Missing images are skipped with a warning."""
+    args = []
+    for flag, value in (("--title", title), ("--description", description),
+                        ("--license", license), ("--copyright", copyright)):
+        if value:
+            args += [flag, value]
+    if cover and Path(cover).is_file():
+        args += ["--cover", cover]
+    elif cover:
+        print(f"warning: cover image missing, skipped: {cover}")
+    if args:
+        run("project", "info", "set", out, *args)
+    for pic in gallery:   # names must differ from the cover's file name
+        if Path(pic).is_file():
+            run("project", "aux", "add", out, "--folder", "model-pictures",
+                "--file", pic, "--name", Path(pic).name, "--force")
+        else:
+            print(f"warning: gallery image missing, skipped: {pic}")
+
+
+def _matrix(text):
+    """3MF transform "m00 m01 m02 m10 ... m32" -> 12 floats (identity if absent)."""
+    return [float(v) for v in text.split()] if text else [1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0]
+
+
+def _compose(a, b):
+    """Transform that applies b, then a."""
+    out = []
+    for r in range(3):
+        out += [b[r * 3] * a[0] + b[r * 3 + 1] * a[3] + b[r * 3 + 2] * a[6],
+                b[r * 3] * a[1] + b[r * 3 + 1] * a[4] + b[r * 3 + 2] * a[7],
+                b[r * 3] * a[2] + b[r * 3 + 1] * a[5] + b[r * 3 + 2] * a[8]]
+    t = b[9:12]
+    out += [t[0] * a[0] + t[1] * a[3] + t[2] * a[6] + a[9],
+            t[0] * a[1] + t[1] * a[4] + t[2] * a[7] + a[10],
+            t[0] * a[2] + t[1] * a[5] + t[2] * a[8] + a[11]]
+    return out
+
+
+def check_positions(path, tol=0.01) -> list:
+    """Return problems (empty list = every part rests on z=0 inside its plate).
+
+    Plates sit on a grid: ceil(sqrt(plates)) columns, 1.2 x bed size apart,
+    rows going -Y. A single part on a plate must also be centred on it.
+    """
+    local = lambda tag: tag.rsplit("}", 1)[-1]
+    zf = zipfile.ZipFile(path)
+    root = ET.fromstring(zf.read("3D/3dmodel.model"))
+    comps, items = {}, []
+    for el in root.iter():
+        if local(el.tag) == "object":
+            comps[el.get("id")] = [
+                (next((v for k, v in c.attrib.items() if local(k) == "path"), "/3D/3dmodel.model"),
+                 c.get("objectid"), _matrix(c.get("transform")))
+                for c in el.iter() if local(c.tag) == "component"]
+        elif local(el.tag) == "item":
+            items.append((el.get("objectid"), _matrix(el.get("transform"))))
+    meshes = {}
+    for part in {p for lst in comps.values() for p, _, _ in lst}:
+        data = zf.read(part.lstrip("/")).decode("utf-8")
+        for m in re.finditer(r'<object\s[^>]*?\bid="(\d+)"[^>]*>(.*?)</object>', data, re.S):
+            meshes[(part, m.group(1))] = [tuple(map(float, v)) for v in re.findall(
+                r'<vertex\s+x="([^"]+)"\s+y="([^"]+)"\s+z="([^"]+)"', m.group(2))]
+    settings = ET.fromstring(zf.read("Metadata/model_settings.config"))
+    names = {o.get("id"): next(m.get("value") for m in o.findall("metadata")
+                                if m.get("key") == "name") for o in settings.findall("object")}
+    plate_of, plate_parts = {}, {}
+    plates = settings.findall("plate")
+    for pl in plates:
+        pid = int(next(m.get("value") for m in pl.findall("metadata") if m.get("key") == "plater_id"))
+        for mi in pl.findall("model_instance"):
+            d = {m.get("key"): m.get("value") for m in mi.findall("metadata")}
+            plate_of[(d["object_id"], int(d["instance_id"]))] = pid
+            plate_parts[pid] = plate_parts.get(pid, 0) + 1
+    pts = [tuple(map(float, p.split("x")))
+           for p in json.loads(zf.read("Metadata/project_settings.config"))["printable_area"]]
+    bx0, by0 = min(p[0] for p in pts), min(p[1] for p in pts)
+    bx1, by1 = max(p[0] for p in pts), max(p[1] for p in pts)
+    cols = math.ceil(math.sqrt(len(plates)))
+    problems, seen = [], {}
+    for oid, item in items:
+        inst = seen[oid] = seen.get(oid, -1) + 1
+        lo, hi = [math.inf] * 3, [-math.inf] * 3
+        for part, cid, comp in comps.get(oid, []):
+            m = _compose(item, comp)
+            for x, y, z in meshes[(part, cid)]:
+                w = (x * m[0] + y * m[3] + z * m[6] + m[9],
+                     x * m[1] + y * m[4] + z * m[7] + m[10],
+                     x * m[2] + y * m[5] + z * m[8] + m[11])
+                lo = [min(a, b) for a, b in zip(lo, w)]
+                hi = [max(a, b) for a, b in zip(hi, w)]
+        name, pid = names.get(oid, oid), plate_of.get((oid, inst))
+        if pid is None:
+            problems.append(f"{name}: not on any plate")
+            continue
+        col, row = (pid - 1) % cols, (pid - 1) // cols
+        ox, oy = col * (bx1 - bx0) * 1.2, -row * (by1 - by0) * 1.2
+        if abs(lo[2]) > tol:
+            problems.append(f"{name}: lowest point at z={lo[2]:.3f}, not 0")
+        if (lo[0] < ox + bx0 - tol or lo[1] < oy + by0 - tol
+                or hi[0] > ox + bx1 + tol or hi[1] > oy + by1 + tol):
+            problems.append(f"{name}: outside plate {pid}")
+        cx, cy = ox + (bx0 + bx1) / 2, oy + (by0 + by1) / 2
+        if plate_parts[pid] == 1 and (abs((lo[0] + hi[0]) / 2 - cx) > tol
+                                      or abs((lo[1] + hi[1]) / 2 - cy) > tol):
+            problems.append(f"{name}: not centred on plate {pid}")
+    return problems
+```
