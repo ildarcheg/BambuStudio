@@ -7,6 +7,7 @@
 #include "libslic3r/Format/bbs_3mf.hpp"
 
 #include <boost/filesystem.hpp>
+#include <boost/nowide/fstream.hpp>
 #include <miniz.h>
 
 #include <algorithm>
@@ -172,10 +173,11 @@ GuardResult check_thumbnails_in_archive(const std::string& archive_path,
                                         const ProjectState& state) {
     GuardResult gr;
     mz_zip_archive zip;
-    std::memset(&zip, 0, sizeof(zip));
-    // Use mz_zip_reader_init_file directly (not Slic3r::open_zip_reader which
-    // uses boost::nowide::fopen and may fail on 8.3 shortname paths in TEMP).
-    if (!mz_zip_reader_init_file(&zip, archive_path.c_str(), 0)) {
+    // zip_open goes through Slic3r::open_zip_reader (boost::nowide::fopen),
+    // which takes the UTF-8 paths main() hands over. Plain
+    // mz_zip_reader_init_file uses the ANSI fopen on Windows and failed
+    // for any path outside the code page (exit 8 on a good save).
+    if (!zip_open(archive_path, zip)) {
         gr.failed_check = "thumbnails";
         gr.failure_detail = "could not open archive: " + archive_path;
         return gr;
@@ -186,7 +188,7 @@ GuardResult check_thumbnails_in_archive(const std::string& archive_path,
         char buf[1024]; mz_zip_reader_get_filename(&zip, i, buf, sizeof(buf));
         entries.emplace_back(buf);
     }
-    mz_zip_reader_end(&zip);
+    zip_close(zip);
 
     if (check_thumbnails(entries, state, gr)) gr.ok = true;
     return gr;
@@ -287,7 +289,7 @@ bool check_auxiliary_passthrough(const std::string& aux_temp_dir,
             return fail("stat failed for post: " + archive_path);
 
         // Read both sides into memory and compare.
-        std::ifstream in(p.string(), std::ios::binary);
+        boost::nowide::ifstream in(p.string(), std::ios::binary);
         if (!in) return fail("cannot open temp file: " + p.string());
         std::string disk_bytes((std::istreambuf_iterator<char>(in)),
                                std::istreambuf_iterator<char>());

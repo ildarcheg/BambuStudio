@@ -2,6 +2,7 @@
 
 #include <boost/process.hpp>
 #include <boost/filesystem.hpp>
+#include <boost/nowide/convert.hpp>
 
 #include "libslic3r/miniz_extension.hpp"
 #include <miniz.h>
@@ -24,7 +25,19 @@ namespace bambu_cli_test {
 CliResult spawn_cli(const std::vector<std::string>& args) {
     CliResult r;
     bp::ipstream out, err;
+#ifdef _WIN32
+    // Args are UTF-8. Hand them to CreateProcessW as UTF-16, the way a real
+    // shell does. Narrow args would go through the ANSI code page instead,
+    // and the child's UTF-16 command line would then hold mojibake for
+    // anything non-ASCII.
+    std::vector<std::wstring> wargs;
+    wargs.reserve(args.size());
+    for (const auto& a : args) wargs.push_back(boost::nowide::widen(a));
+    bp::child c(boost::nowide::widen(BAMBU_CLI_EXE), wargs,
+                bp::std_out > out, bp::std_err > err);
+#else
     bp::child c(BAMBU_CLI_EXE, args, bp::std_out > out, bp::std_err > err);
+#endif
     // Drain both pipes concurrently. A sequential drain (stdout to EOF,
     // then stderr) deadlocks when the child fills the stderr pipe while
     // stdout is still open: the child blocks in write, this process

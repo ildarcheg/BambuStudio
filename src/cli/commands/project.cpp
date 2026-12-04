@@ -88,8 +88,6 @@ void register_project_subcommands(CLI::App& app, OutputMode* mode_out) {
         //    the staging copy catches input-level corruption explicitly.
         //    This is scoped to `project init` only — other mutation commands
         //    (plate add, object add, config set, ...) don't pre-validate inputs.
-        //    check_thumbnails_in_archive keeps its mz_zip_reader_init_file
-        //    short-path tolerance for Windows 8.3 paths under TEMP.
         {
             GuardResult pre = check_thumbnails_in_archive(staging, state);
             if (!pre.ok) {

@@ -3,6 +3,7 @@
 #include "libslic3r/Model.hpp"
 
 #include <boost/filesystem.hpp>
+#include <boost/nowide/fstream.hpp>
 
 #include <algorithm>
 #include <cctype>
@@ -25,7 +26,7 @@ namespace bambu_cli {
 namespace detail {
 
 bool is_png_or_jpeg(const std::string& path) {
-    std::ifstream f(path, std::ios::binary);
+    boost::nowide::ifstream f(path, std::ios::binary);
     if (!f) return false;
     uint8_t hdr[8] = {};
     f.read(reinterpret_cast<char*>(hdr), 8);
@@ -318,7 +319,7 @@ static bool files_identical(const std::string& a, const std::string& b) {
     const auto size_a = fs::file_size(a, ec_a);
     const auto size_b = fs::file_size(b, ec_b);
     if (ec_a || ec_b || size_a != size_b) return false;
-    std::ifstream fa(a, std::ios::binary), fb(b, std::ios::binary);
+    boost::nowide::ifstream fa(a, std::ios::binary), fb(b, std::ios::binary);
     if (!fa || !fb) return false;
     std::istreambuf_iterator<char> ia(fa), ib(fb), end;
     return std::equal(ia, end, ib);

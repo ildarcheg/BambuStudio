@@ -12,6 +12,7 @@
 #include "project_apply_internal.hpp"
 
 #include <boost/filesystem.hpp>
+#include <boost/nowide/fstream.hpp>
 #include <nlohmann/json.hpp>
 
 #include <cstdlib>
@@ -357,7 +358,7 @@ json load_manifest_file(const std::string& path)
     if (!fs::exists(path)) {
         throw FileNotFoundError("manifest file not found: " + path);
     }
-    std::ifstream in(path);
+    boost::nowide::ifstream in(path);   // UTF-8 path, as main() hands it over
     if (!in) {
         throw FileNotFoundError("cannot open manifest file: " + path);
     }

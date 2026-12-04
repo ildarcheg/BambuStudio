@@ -10,6 +10,7 @@
 
 #include <miniz.h>
 #include <boost/filesystem.hpp>
+#include <boost/nowide/convert.hpp>
 
 #include <cstdio>
 #include <cstring>
@@ -101,7 +102,8 @@ static bool bak_swap(const std::string& tmp_path, const std::string& out_path,
 bool flush_to_disk(const std::string& path) {
 #ifdef _WIN32
     int fd = -1;
-    if (_sopen_s(&fd, path.c_str(), _O_RDWR | _O_BINARY, _SH_DENYNO,
+    // Wide open: path is UTF-8 (see main.cpp), _sopen_s would read it as ANSI.
+    if (_wsopen_s(&fd, boost::nowide::widen(path).c_str(), _O_RDWR | _O_BINARY, _SH_DENYNO,
                  _S_IREAD | _S_IWRITE) != 0 || fd < 0)
         return false;
     const bool ok = (_commit(fd) == 0);
@@ -259,7 +261,8 @@ static bool read_archive_entry(const std::string& archive_path,
     if (archive_path.empty() || !fs::exists(archive_path, ex_ec)) return false;
     mz_zip_archive zip;
     std::memset(&zip, 0, sizeof(zip));
-    if (!mz_zip_reader_init_file(&zip, archive_path.c_str(), 0)) return false;
+    // UTF-8 path: open through nowide, not miniz's ANSI fopen.
+    if (!Slic3r::open_zip_reader(&zip, archive_path)) return false;
     bool ok = false;
     int idx = mz_zip_reader_locate_file(&zip, entry_name.c_str(), nullptr, 0);
     if (idx >= 0) {
@@ -270,7 +273,7 @@ static bool read_archive_entry(const std::string& archive_path,
                                                 out.data(), out.size(), 0);
         }
     }
-    mz_zip_reader_end(&zip);
+    Slic3r::close_zip_reader(&zip);
     return ok;
 }
 

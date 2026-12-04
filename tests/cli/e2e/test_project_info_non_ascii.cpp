@@ -6,23 +6,23 @@
 using namespace bambu_cli_test;
 namespace fs = boost::filesystem;
 
-// Green regression guard for non-ASCII metadata going through the CLI
+// Regression guard for non-ASCII metadata going through the CLI
 // subprocess path. On Windows, narrow-main argv arrives in the active
-// code page (typically windows-1252) — an em-dash typed directly in
-// PowerShell becomes the single byte 0x97 and trips expat on reload as
-// invalid UTF-8 (the Phase G symptom). This test does NOT reproduce that
-// specific failure mode because boost::process routes through
-// CreateProcessW after UTF-8→UTF-16 conversion, bypassing the ACP path.
-// See commit cddaaa4b4 ("descope Phase A Task 2") for why the underlying
-// argv bug isn't reproducible inside this repo's automated test infra.
+// code page (typically windows-1252): an em-dash typed directly in
+// PowerShell became the single byte 0x97 and tripped expat on reload as
+// invalid UTF-8 (the Phase G symptom), and CJK text was lost outright.
+// main() now rebuilds argv as UTF-8 from the UTF-16 command line.
+// spawn_cli passes UTF-16 args on Windows, as a real shell does, so these
+// cases exercise that path (before 2026-12-04 it passed narrow args, which
+// went through the ANSI code page and round-tripped by accident; see
+// commit cddaaa4b4).
 TEST_CASE("info set --description with em-dash (non-ASCII): persists correctly",
           "[e2e][info_set_non_ascii]") {
     const std::string out = fresh_temp_path(".3mf");
     fs::copy_file(canonical_committed_3mf(), out, fs::copy_options::overwrite_existing);
 
-    // UTF-8 em-dash (U+2014). boost::process on Windows routes through
-    // CreateProcessW after ACP conversion, mirroring real-world PowerShell
-    // invocations.
+    // UTF-8 em-dash (U+2014); spawn_cli hands it over as UTF-16, as
+    // PowerShell does.
     const std::string em_dash_desc = "Resin print \xE2\x80\x94 test";
 
     auto r = spawn_cli({"project", "info", "set", out,
