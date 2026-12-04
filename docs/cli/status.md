@@ -1487,7 +1487,21 @@ one.
   bambu-cli --prefix <scratch>` stages **13 files, 18,008,992 bytes**. It
   is the same file set as before, with all 12 DLLs byte-identical; only
   `bambu-cli.exe` grew, by 30,720 bytes.
-- **Not done.**
-  - `bambu-cli-bin` (the downstream consumer) still holds 0.1.0 and has
-    not been redeployed.
-  - macOS has not been rebuilt or re-run with these changes.
+- **Not done.** The Windows `bambu-cli-bin` (the downstream consumer)
+  still holds 0.1.0 and has not been redeployed.
+
+### Verification (macOS, `build/arm64`)
+
+- The build had no new warnings in `src/cli` or `tests/cli`.
+- `cli_tests` passed 479 / 4488, exit 0, and `ctest cli:all` (random
+  order) passed.
+- The install guard passes and stages one self-contained file. The Mac's
+  `bambu-cli-bin` now holds that 0.2.0 build.
+- The guide checks were repeated. The abox A/B covered 7 kits, 111
+  parts, with no plate changes and a max difference of 0.0001 mm. It
+  covered abox, bbox and dbox only: cbox and sbox STLs are not exported
+  on the Mac.
+- It led to three guide clarifications:
+  - `bambu_cli_path()` needs its path constants;
+  - the separators in `config list` output;
+  - `--changed-only` hides keys set to their default.

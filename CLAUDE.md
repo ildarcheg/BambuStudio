@@ -149,8 +149,9 @@ FROM Orca. The comment in `src/cli/io.cpp:284-310` is correct.
   `release/…`, `copilot/…`, `cross-project-convergence`, …) were left
   alone and are not part of this project's port hygiene.
 - Last `cli_tests` run: **479 cases / 4488 assertions, all green** on
-  Windows (2 runs, 2026-12-04), after the three CLI fixes (`status.md`,
-  2026-12-04 entry): the 471 / 4406 baseline plus 8 new cases. Before
+  Windows (2 runs, 2026-12-04) and on macOS (2026-12-04), after the
+  three CLI fixes (`status.md`, 2026-12-04 entry): the 471 / 4406
+  baseline plus 8 new cases. Before
   that: 471 / 4406 on the `v02.09.02.62`-ported tree (2 runs, 2026-12-03), identical to the
   `v02.08.02.61` tree (2 runs, one `--order rand`). The
   **447 / 4271** figure quoted in older notes is *stale*, not a
@@ -325,9 +326,9 @@ Every `C:\Users\ildarcheg\Documents\GitHub\...` path in older notes is
   `install(CODE)` arrives unexpanded. Do NOT ship the raw build output
   (`build_v20802\src\cli\Release`) — its `POST_BUILD` step mirrors the
   whole deps `bin/` dir, ~259 MB of which only 16.3 MB is reachable.
-- **macOS (2026-12-03):** the same tree builds and passes 471 / 4406
-  on Apple Silicon (not yet re-run with the 2026-12-04 fixes; expect
-  479 / 4488). The same `cmake --install ... --component bambu-cli`
+- **macOS (2026-12-04):** the same tree builds and passes 479 / 4488
+  on Apple Silicon, and the Mac's `~/Documents/bambu-cli-bin` holds the
+  0.2.0 build. The same `cmake --install ... --component bambu-cli`
   command stages a single self-contained `<prefix>/bambu-cli` there,
   since every dependency is static. Two Apple-only pieces in
   `src/cli/CMakeLists.txt` keep it that way, and neither should be

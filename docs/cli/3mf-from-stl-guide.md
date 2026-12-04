@@ -18,7 +18,8 @@ thousand kits. Copy its builder and adapt it; don't re-derive it.
   `/Users/ildarcheg/Documents/abox` on the Mac,
   `C:\Users\ildar\Documents\abox` on Windows.
 * The module imports `bambu_cli_path()` from `foundation/paths.py`. Copy that
-  function too.
+  function too, with the two default-path constants it returns
+  (`_BAMBU_CLI_MACOS_LINUX`, `_BAMBU_CLI_WINDOWS`).
 * The module has abox's settings built in:
   `PROJECT_OVERRIDES = {"wall_generator": "arachne"}`. That was abox's owner's
   decision. Replace it with this project's owner's choice, or with nothing.
@@ -87,7 +88,12 @@ Rules:
   bambu-cli config list <template>.3mf
   ```
 
-  It prints every `key=value`. The useful keys:
+  It prints every `key=value`, one per line. Per-slot lists of numbers are
+  joined with `,` (`cool_plate_temp=35,35,35,35`). Lists of strings are
+  joined with `;`, and an item with a space is in double quotes:
+  `filament_colour=#00AE42;#FFFF00;…`,
+  `filament_settings_id="Bambu PLA Basic @BBL A1";"…"`. `printable_area` is
+  the bed's corner points: `0x0,256x0,256x256,0x256`. The useful keys:
   * `printer_settings_id`
   * `print_settings_id`
   * `filament_settings_id`
@@ -308,7 +314,9 @@ Other placement notes:
      project settings.
      * `--changed-only` lists the keys that differ from Bambu's built-in
        defaults: about 270 on a fresh template, not just the keys you set.
-     * To check your own keys, look them up by name.
+       A key you set to its built-in default drops out of that list:
+       `wall_generator=arachne` is one, since Arachne is the default.
+     * To check your own keys, look them up by name in the full list.
    * No CLI command reports where parts sit. The Bambu Studio check below is
      what catches a part that is off the bed or off its plate.
 3. The first build from a new template, or any new kind of layout, gets
