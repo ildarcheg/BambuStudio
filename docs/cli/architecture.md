@@ -1,0 +1,92 @@
+# bambu-cli — architecture notes
+
+Moved out of the root `CLAUDE.md` on 2026-12-04. Most of this can be read
+from the code; it is kept for the rationale and the pointers. The full
+Round-0 audit (every file, every feature, every integration point) is
+`notes/2026-05-22-bambu-cli-audit.md`; it predates M11 and M12.
+
+## Shape
+
+- `bambu_cli_core` is a static lib holding all logic. Both the
+  `bambu-cli` exe and the `cli_tests` Catch2 binary link it, so they
+  cannot drift.
+- All mutations go through libslic3r's own `load_bbs_3mf` /
+  `store_bbs_3mf` / `Model` / `DynamicPrintConfig` / `PlateData` /
+  `print_config_def`. No upstream monkey-patching, no `#ifdef`s; the
+  only hooks are `add_subdirectory(cli)` in `src/CMakeLists.txt` and
+  `tests/CMakeLists.txt` (the rest of the carried delta is build
+  portability, see `porting.md`).
+- **Save path:** a `.bak`-swap atomic pattern, ported from OrcaSlicer
+  M11: the shared `bak_swap` helper in `src/cli/io.cpp`, used by
+  `save_project` (step 5) and `atomic_copy`. After the write a
+  three-check invariant guard (`invariant_guard.cpp`) verifies rels
+  target resolution, per-plate thumbnails and the vector-config round
+  trip.
+- **Link surface** is narrowed on purpose:
+  `src/cli/stubs_for_libslic3r.cpp` no-ops the `Slic3r::Http` and
+  `BBL_Encrypt` symbols that libslic3r's `LogSink.cpp` pulls in. Do not
+  remove the stubs (see "Sibling-fork divergences" in `CLAUDE.md`).
+- **Layout ops** (`plate center` / `drop-to-bed` / `arrange` /
+  `auto-orient` and `object auto-orient`, M11) reuse libslic3r's own
+  `arrangement::arrange` + `update_arrange_params` +
+  `update_selected_items_inflation` + `get_shrink_bedpts`
+  (`src/libslic3r/Arrange.hpp`) and `orientation::orient`
+  (`src/libslic3r/Orient.hpp`). No new `libslic3r_gui` link surface.
+  Drop-to-bed uses the hull, not the mesh:
+  `notes/2026-05-29-drop-to-bed-hull-vs-mesh.md`.
+- **`project apply`** (M12) dispatches a JSON manifest of mutations
+  against the same `project_ops` functions in a single load/save cycle,
+  via a `HandlerRegistry` of `HandlerEntry{ fn, overrides }` (one entry
+  per op).
+- **Exit codes** (`exit_codes.hpp`, 0–9) come from
+  `exception_dispatch::dispatch`. Schema-shape errors throw
+  `ManifestFieldError` (a `std::invalid_argument` subclass), which
+  `dispatch` short-circuits to exit 1 *before* the per-op override
+  lookup. Since 2026-07-15, split-to-parts / merge-parts mesh-state
+  errors throw a typed `InvalidStateError` → exit 7 via the built-in
+  ladder, and those verbs' `invalid_argument → 7` override maps are
+  gone. Merge's bad `--filament` is exit 1 like every other verb.
+  auto-orient's `runtime_error → 7` override is the only one left.
+  Record: `notes/2026-07-15-port-isolation-audit.md`.
+- **Thumbnails** travel as decoded RGBA through `store_bbs_3mf`'s own
+  thumbnail path. `rewrite_thumbnails` was removed on 2026-07-15
+  (content-identical output; byte-identical for CLI-produced sources):
+  `docs/superpowers/specs/2026-07-15-thumbnail-passthrough-refactor.md`.
+
+## File layout
+
+- `src/cli/`: entry `main.cpp`; `io`, `project_ops`, `project_tab_ops`,
+  `invariant_guard`, `json_output`, `exception_dispatch` (M12: the
+  exception → exit-code table with the `ManifestFieldError` short
+  circuit), `apply_helpers` (M12: `require_only`, `parse_filament`,
+  `parse_transform`, `ConfigBatchError`); `exit_codes.hpp`,
+  `exceptions.hpp`, `project_state.hpp`; `stubs_for_libslic3r.cpp`,
+  `nanosvg_impl.cpp`; `commands/` (one TU per top-level verb;
+  `project_apply.cpp` + `project_apply_internal.hpp` host the
+  `HandlerRegistry`); `extern/CLI11/CLI11.hpp` (vendored).
+- `tests/cli/`: `unit/`, `e2e/`, `roundtrip/`; fixtures in
+  `tests/cli/fixtures/` (including `test_reference.3mf`,
+  `reference.3mf`, `stls/`) and `tests/cli/fixtures/local/` (including
+  `temp_project_for_bambu_studio.3mf`, `stls/`).
+- `docs/cli/`: see the table in the root `CLAUDE.md`.
+- `docs/superpowers/specs/` and `plans/`: design docs and plans,
+  including the 4,835-line mega-plan `plans/2026-05-19-bambu-cli.md`.
+  The two plan files the audit mentions
+  (`2026-05-20-cli-audit-followups.md`,
+  `2026-05-21-cli-sibling-parity.md`) are not in the tree; their work
+  landed via the Phase A–F and convergence commits.
+
+## Design references
+
+- `notes/2026-05-22-cross-project-convergence-log.md`: what each Round-1
+  and Round-2 convergence item did and why, including the
+  stubs-removal investigation.
+- `notes/2026-05-21-bbs-profile-storage.md`: why Bambu's profile storage
+  differs from Orca's.
+- `notes/2026-05-26-aux-folder-canonical-layout.md`: the canonical aux
+  folder names.
+- `docs/superpowers/specs/2026-05-31-project-apply-batch-design.md`
+  (M12 spec, 1001 lines) and
+  `docs/superpowers/plans/2026-05-31-project-apply-batch.md` (M12
+  27-task TDD plan, 2699 lines).
+- Port spec and plan: see `porting.md`.
