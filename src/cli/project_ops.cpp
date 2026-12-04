@@ -200,9 +200,23 @@ OpResult add_object_to_plate(ProjectState& state,
     if (scratch_model.objects.empty() || scratch_model.objects[0]->volumes.empty())
         throw std::runtime_error("stl loaded with no geometry: " + stl_path);
 
-    // Cache the mesh bbox BEFORE the loop (same mesh for all copies).
-    Slic3r::TriangleMesh mesh_cache = scratch_model.objects[0]->volumes[0]->mesh();
-    Slic3r::BoundingBoxf3 bbox = mesh_cache.bounding_box();
+    // Re-centre the object on its own bounding box, as the GUI does on STL
+    // import (Plater.cpp: center_around_origin(false) for non-3MF loads).
+    // load_stl centres the mesh but leaves the STL bbox centre c in the
+    // volume offset. Without this step that hidden offset was added on top
+    // of the instance pose: an auto-placed part floated or sat off-centre
+    // by c, and a manual --translate missed the off-bed check by c. After
+    // it, the instance offset is the position of the part's bbox centre,
+    // and rotation and scale act about that centre (instance = T*R*S).
+    Slic3r::ModelObject* scratch_obj = scratch_model.objects[0];
+    scratch_obj->center_around_origin(false);
+    // ModelObject::translate keeps the stale raw-mesh bbox cache, and the
+    // deep copies below inherit it: drop it now.
+    scratch_obj->invalidate_bounding_box();
+
+    // Part bbox in object coordinates (centred at the origin), cached BEFORE
+    // the loop since every copy shares it.
+    const Slic3r::BoundingBoxf3 bbox = scratch_obj->raw_mesh_bounding_box();
 
     // Derive object name once.
     const std::string name = object_name_override.empty()

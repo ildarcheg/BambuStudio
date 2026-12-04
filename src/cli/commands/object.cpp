@@ -90,9 +90,11 @@ void register_object_subcommands(CLI::App& app, OutputMode* mode_out) {
     add->add_option("--output",  a->out_path, "output .3mf (defaults to in-place)");
     add->add_option("--filament",  a->filament,  "1-based extruder/filament slot");
     add->add_option("--count",     a->count,     "number of copies (default 1)");
-    add->add_option("--translate", a->translate, "x,y[,z] in plate-local mm");
-    add->add_option("--rotate",    a->rotate,    "rx,ry[,rz] in degrees");
-    add->add_option("--scale",     a->scale,     "uniform s OR per-axis x,y[,z]");
+    add->add_option("--translate", a->translate,
+                    "x,y[,z] plate-local mm: where the centre of the part's bounding "
+                    "box goes (z=0 sinks it halfway; follow with plate drop-to-bed)");
+    add->add_option("--rotate",    a->rotate,    "rx,ry[,rz] in degrees, about the part's centre");
+    add->add_option("--scale",     a->scale,     "uniform s OR per-axis x,y[,z], about the part's centre");
     add->callback([a, mode_out]() {
         OutputMode mode = (mode_out && *mode_out == OutputMode::Json) ? OutputMode::Json : OutputMode::Text;
         const std::string& out = a->out_path.empty() ? a->in_path : a->out_path;
