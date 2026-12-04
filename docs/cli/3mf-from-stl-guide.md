@@ -28,7 +28,9 @@ sections before it explain what it does and why.
   `--json` output can be broken by a log line, and non-ASCII arguments fail
   on Windows. Ask the owner to update it.
 * **Discovering it.** Every subcommand has `--help`. The groups are
-  `project`, `plate`, `object`, `config` and `inspect`.
+  `project`, `plate`, `object`, `config` and `inspect`. Every command,
+  option, output shape, exit code and manifest field is listed in
+  [reference.md](reference.md), next to this guide.
 * **Machine-readable output.** Put `--json` before the group:
   `bambu-cli --json inspect out.3mf`. After the group it is a usage error.
   * Success prints one JSON object on stdout with `"status": "ok"` and a

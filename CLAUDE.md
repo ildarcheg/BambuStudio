@@ -146,5 +146,6 @@ or point anything at the raw build output.
 | `docs/cli/architecture.md` | Architecture, file layout, design-doc pointers |
 | `docs/cli/status.md` | Dated history: milestones M0–M12, Phases A–G, every port, verification and push |
 | `docs/cli/3mf-from-stl-guide.md` | Agent guide: building 3MFs from STLs with the CLI |
+| `docs/cli/reference.md` | Command reference: every command, option, output shape, exit code and manifest op |
 | `docs/cli/manual-test.md` | Manual Bambu Studio smoke recipe (the sign-off procedure) |
 | `docs/cli/notes/` | Dated design notes and audits |
