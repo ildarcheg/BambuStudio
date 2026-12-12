@@ -12,11 +12,14 @@
 #include "libslic3r/Orient.hpp"
 #include "libslic3r/Arrange.hpp"
 #include "libslic3r/ModelArrange.hpp"
+#include "libslic3r/Print.hpp"
+#include "libslic3r/Slicing.hpp"
 
 #include <algorithm>
 #include <cmath>
 #include <iomanip>
 #include <locale>
+#include <map>
 #include <memory>
 #include <set>
 #include <sstream>
@@ -795,10 +798,13 @@ CustomGCodeHolder first_custom_gcode_holder(const ProjectState& state,
         if (!pd) {
             // The exporter writes every key, so an orphan still needs the
             // config key; any plate removal drops orphan keys (remove_plate).
+            // A standalone `plate add` saves (and is refused) before the
+            // remove, so both steps go in one manifest.
             h.where = "custom G-code map key " + std::to_string(key) + " (no such plate)";
-            h.remove_hint = "drop the orphan entry by removing any plate "
-                            "(`plate add <in.3mf> --name tmp`, then "
-                            "`plate remove <in.3mf> --name tmp`)";
+            h.remove_hint = "drop the orphan entry by adding and removing a scratch "
+                            "plate in one `project apply <in.3mf> --manifest <m.json>` "
+                            "({\"version\": 1, \"operations\": [{\"op\": \"plate.add\", "
+                            "\"name\": \"tmp\"}, {\"op\": \"plate.remove\", \"name\": \"tmp\"}]})";
         } else {
             h.where = "plate " + std::to_string(key + 1);
             if (!pd->plate_name.empty()) h.where += " ('" + pd->plate_name + "')";
@@ -1304,9 +1310,13 @@ struct PauseCtx {
 
     double h     = 0.0;   // project layer_height
     double first = 0.0;   // initial_layer_print_height, or h when <= 0
-    double H     = 0.0;   // top of the printable instances (from z = 0)
+    double H     = 0.0;   // top of the printable instances, raft lift included
     double h_max = 0.0;   // largest layer height in play
     int    top   = 1;     // grid mode: last layer that exists
+    // Non-grid mode: false when the top cannot be predicted (a raft in
+    // multi-nozzle mode, whose raft heights depend on the slice-time layer
+    // grid and automatic raft filament); the top check is then skipped.
+    bool   top_known = true;
 
     std::string grid_blocker;   // empty -> grid mode
     bool grid() const { return grid_blocker.empty(); }
@@ -1349,7 +1359,9 @@ PauseCtx make_pause_ctx(const ProjectState& state, int plate_idx) {
     const Slic3r::ConfigOption* flh = pc.option("initial_layer_print_height");
     c.first = flh ? flh->getFloat() : 0.0;
     if (!(c.first > 0.0)) c.first = c.h;
-    c.h_max = std::max(0.0, c.h);
+    // h_max is the largest layer height some object on the plate actually
+    // prints with; the project height counts only for objects that use it.
+    bool any_object = false;
 
     std::string blocker;
     auto block = [&](const std::string& why) { if (blocker.empty()) blocker = why; };
@@ -1363,7 +1375,9 @@ PauseCtx make_pause_ctx(const ProjectState& state, int plate_idx) {
         block("raft_layers > 0");
 
     // Objects on the plate (deduplicated) and the plate height.
+    const bool multi_nozzle = Slic3r::multi_nozzle_diameter_mode_enabled(pc);
     std::set<int> seen;
+    std::map<int, double> raft_lift;   // object index -> first object layer bottom
     bool   any_bbox = false;
     double H = 0.0;
     for (const auto& [oi, ii] : c.instances) {
@@ -1371,27 +1385,50 @@ PauseCtx make_pause_ctx(const ProjectState& state, int plate_idx) {
         const Slic3r::ModelObject* obj = state.model.objects[static_cast<size_t>(oi)];
         if (!obj) continue;
         if (seen.insert(oi).second) {
+            any_object = true;
             const std::string who = "object '" + obj->name + "' ";
             if (opt_bool(obj->config.option("precise_z_height")))
                 block(who + "has precise_z_height on");
-            if (opt_int(obj->config.option("raft_layers")) > 0)
+            const Slic3r::ConfigOption* obj_raft = obj->config.option("raft_layers");
+            if (opt_int(obj_raft) > 0)
                 block(who + "has raft_layers > 0");
+            double base_h = c.h;
             if (const auto* o = obj->config.option("layer_height")) {
-                const double oh = o->getFloat();
-                c.h_max = std::max(c.h_max, oh);
-                if (std::abs(oh - c.h) > kOverrideTol)
+                base_h = o->getFloat();
+                if (std::abs(base_h - c.h) > kOverrideTol)
                     block(who + "overrides layer_height");
             }
             if (!obj->layer_height_profile.empty()) {
+                // The profile spans the whole object and replaces base_h.
                 block(who + "has a variable layer height profile");
                 const auto prof = obj->layer_height_profile.get();
                 for (size_t k = 1; k < prof.size(); k += 2)
                     c.h_max = std::max(c.h_max, static_cast<double>(prof[k]));
+            } else {
+                c.h_max = std::max(c.h_max, base_h);
             }
             for (const auto& range : obj->layer_config_ranges) {
                 if (const auto* o = range.second.option("layer_height")) {
                     block(who + "has a height range that sets layer_height");
                     c.h_max = std::max(c.h_max, o->getFloat());
+                }
+            }
+            // A raft lifts every object layer by the raft's thickness plus
+            // its contact gap (Slicing.cpp create_from_config:
+            // object_print_z_min). Use libslic3r's own computation, as the
+            // GUI's layer editor does (GLCanvas3D, PrintObject::slicing_parameters).
+            const int raft = obj_raft ? opt_int(obj_raft) : opt_int(pc.option("raft_layers"));
+            if (raft > 0) {
+                if (multi_nozzle) {
+                    c.top_known = false;
+                } else {
+                    try {
+                        const Slic3r::SlicingParameters sp = Slic3r::PrintObject::slicing_parameters(
+                            pc, *obj, static_cast<float>(obj->bounding_box().max.z()));
+                        raft_lift[oi] = std::max(0.0, sp.object_print_z_min);
+                    } catch (...) {
+                        c.top_known = false;
+                    }
                 }
             }
         }
@@ -1401,9 +1438,13 @@ PauseCtx make_pause_ctx(const ProjectState& state, int plate_idx) {
         c.has_printable = true;
         const Slic3r::BoundingBoxf3 bb = obj->instance_bounding_box(static_cast<size_t>(ii), false);
         if (!bb.defined) continue;
-        H = any_bbox ? std::max(H, std::max(0.0, bb.max.z())) : std::max(0.0, bb.max.z());
+        const auto lift_it = raft_lift.find(oi);
+        const double top_z = std::max(0.0, bb.max.z()) +
+                             (lift_it != raft_lift.end() ? lift_it->second : 0.0);
+        H = any_bbox ? std::max(H, top_z) : top_z;
         any_bbox = true;
     }
+    if (!any_object) c.h_max = std::max(0.0, c.h);
     c.H = H;
     c.grid_blocker = blocker;
 
@@ -1470,6 +1511,12 @@ void check_pause_state(const PauseCtx& c) {
         throw InvalidStateError(plate_label(c) + " has no printable instance");
 }
 
+// Non-grid mode: is <z> above the plate's top (half the largest layer height
+// in use of slack)? Never true when the top cannot be predicted.
+bool above_nongrid_top(const PauseCtx& c, double z) {
+    return c.top_known && z > c.H + c.h_max / 2.0;
+}
+
 // Step 5: top layer (exit 7). <layer> is the grid layer (grid mode).
 void check_pause_top(const PauseCtx& c, int layer, double z) {
     if (c.grid()) {
@@ -1481,7 +1528,7 @@ void check_pause_top(const PauseCtx& c, int layer, double z) {
                 ") is above the top layer " + std::to_string(c.top) + " (z " +
                 fmt_z(c.Z(c.top)) + ") of " + plate_label(c) + " (height " +
                 fmt_z(c.H) + " mm)");
-    } else if (z > c.H + c.h_max / 2.0) {
+    } else if (above_nongrid_top(c, z)) {
         throw InvalidStateError(
             "z " + fmt_z(z) + " is above the top of " + plate_label(c) +
             " (height " + fmt_z(c.H) + " mm)");
@@ -1823,9 +1870,9 @@ std::vector<ListedPlatePauses> list_pauses(const ProjectState& state,
                     else                  li.status = "ok";
                 } else {
                     const bool first_layer = at_or_below_first_layer(c, e.print_z);
-                    li.status = e.print_z > c.H + c.h_max / 2.0 ? "above_top"
-                              : first_layer                       ? "first_layer"
-                                                                  : "layer_unknown";
+                    li.status = above_nongrid_top(c, e.print_z) ? "above_top"
+                              : first_layer                      ? "first_layer"
+                                                                 : "layer_unknown";
                 }
                 lp.items.push_back(std::move(li));
             }

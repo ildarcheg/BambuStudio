@@ -1670,3 +1670,58 @@ Verification (Windows, `build_v20902`): build exit 0, no `LNK4088`;
 the precheck test now asserts the next-step text),
 `e2e/test_apply_pauses.cpp` +3 (lost grid incl. `--dry-run`, non-grid
 `--z` add unaffected, `--dry-run` save precheck).
+
+## 2026-12-11: plate pauses, review round 4
+
+Another independent review of `43de21cdb` (per-plate pause at layer).
+It confirmed the layer math, the top/window handling against
+`ToolOrdering::assign_custom_gcodes`, the `plate remove` re-key, manifest
+apply ordering and the error envelopes. It found one bug and four smaller
+issues, all fixed:
+
+1. **Bug: a raft's lift was ignored.** On a plate without a regular layer
+   grid, the top check compared `--z` with the objects' bounding-box top.
+   A raft lifts every object layer by its thickness plus the contact gap
+   (`Slicing.cpp` `create_from_config`: `object_print_z_min`), so valid
+   pauses in the top ~1 mm of a rafted object were refused (exit 7) and
+   listed as `above_top`. `make_pause_ctx` now adds each rafted object's
+   lift, taken from libslic3r's own `PrintObject::slicing_parameters`
+   (the call the GUI's layer editor makes; no upstream change). With a
+   raft in `multi_nozzle_diameter_mode` the raft heights depend on the
+   slice-time layer grid and automatic raft filament, so the top check is
+   skipped there (`PauseCtx::top_known`).
+2. **The orphan-key hint looped.** It suggested a standalone `plate add`
+   then `plate remove`, but `plate add` saves first and is refused by the
+   same check. It now suggests one `project apply` manifest that adds and
+   removes a scratch plate.
+3. **Guide called `layer_unknown` a problem.** It is the normal status of
+   a `--z` pause on a plate without a regular grid; `3mf-from-stl-guide.md`
+   and `reference.md` now say so.
+4. **Top tolerance used an unused layer height.** `h_max` (half of which
+   is the slack above the top) now counts the project `layer_height` only
+   for objects that print with it.
+5. Header comment for `ListedPlateItem::status` now lists `first_layer`.
+
+Verification (Windows, `build_v20902`): build exit 0, no `LNK4088`;
+`cli_tests` **584 cases / 5812 assertions, all green** (+4 cases in
+`unit/test_plate_pauses.cpp`: raft lift (project and object), gap
+snapping with `independent_support_layer_height` off, an object's
+`raft_layers 0` cancelling the lift, raft in multi-nozzle mode; plus
+revised `h_max` sections and the orphan hint followed through to a
+successful save in `roundtrip/test_custom_gcode_save.cpp`). Binary smoke:
+reference + 10 mm cube + `raft_layers 3`: `--z 10.2` and `10.6` added
+(were exit 7), `11.2` refused naming the 10.9 mm top, `list-pauses`
+reports `layer_unknown`.
+
+## 2026-12-11: plate pauses, Bambu Studio check (Step 25, partial)
+
+Files built with the `build_v20902` binary (working tree including review
+round 4) by the `manual-test.md` Step 25 recipe: `apply` exit 0,
+`steps_applied: 8`; `list-pauses` printed z=2.6 layer 13 on "Plate 01
+test" and z=4 layer 20 on "PauseC", both `ok`; after `plate remove
+--name Spacer` and `plate center --plate PauseC`, both pauses stayed with
+their plates (now plates 1 and 2). Opened in Bambu Studio by the user:
+**check A** (one pause tick per plate at the intended layer, none on
+Spacer) and **check D** (after the plate removal, each plate shows only
+its own pause) **passed**. Checks B (exported G-code) and C (GUI Save As
+XML comparison) were not run.

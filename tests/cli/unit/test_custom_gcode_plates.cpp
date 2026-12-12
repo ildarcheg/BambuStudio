@@ -226,6 +226,8 @@ TEST_CASE("config set/unset refusals name the plate and the next step",
             bambu_cli::config_unset(s, "", "machine_pause_gcode"),
             Catch::Contains("custom G-code map key 3 (no such plate) has pause items") &&
             !Catch::Contains("plate 4") &&
-            Catch::Contains("removing any plate"));
+            Catch::Contains("adding and removing a scratch plate in one `project apply") &&
+            Catch::Contains("\"op\": \"plate.add\"") &&
+            Catch::Contains("\"op\": \"plate.remove\""));
     }
 }

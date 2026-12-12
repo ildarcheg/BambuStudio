@@ -278,13 +278,16 @@ Pauses belong to a plate.
   of the layer's top in the preview, and pass that with `--z` (`"z":
   [2.6]` in a manifest).
 * **Check them.** `bambu-cli --json plate list-pauses <out>.3mf` lists each
-  plate's pauses with `layer`, `z` and `status`. Expect `"status": "ok"`.
+  plate's pauses with `layer`, `z` and `status`. Expect `"status": "ok"`,
+  or `"layer_unknown"` for a pause added with `--z` on a plate where
+  `--layer` was refused (normal there: the CLI can't number such layers).
   Run it again after any later edit to the file (settings, scaling,
   orientation, removing parts); those don't re-check pauses. `inspect`
   reports the total as `data.pause_count`.
 * **`status` describes height only.** It says whether the pause still sits
-  on a layer top below the top of the plate (`above_top`, `first_layer`,
-  `off_grid` and `layer_unknown` are the problems). A plate switched to
+  on a layer top below the top of the plate (`above_top`, `first_layer`
+  and `off_grid` are the problems; `layer_unknown` only means the CLI
+  can't number the layer). A plate switched to
   by-object printing or spiral vase mode, or a project whose
   `machine_pause_gcode` is empty, still lists `ok`, yet the pause will not
   work. After such edits also check `print_sequence`, `spiral_mode` and

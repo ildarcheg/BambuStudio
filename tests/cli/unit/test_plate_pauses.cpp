@@ -373,9 +373,26 @@ TEST_CASE("add_pauses: top layer", "[unit][pause]") {
     SECTION("non-grid: z up to H + h_max/2") {
         ProjectState s;
         make_project(s);
-        obj0(s).config.set("layer_height", 0.1);   // h_max stays 0.2
+        set_project(s, "precise_z_height", "1");   // non-grid, h_max 0.2
         REQUIRE_THROWS_AS(add(s, {}, {10.11}), bambu_cli::InvalidStateError);
         REQUIRE(add(s, {}, {10.1}).size() == 1);
+    }
+    SECTION("non-grid: an unused project layer height does not count") {
+        // The only object prints at 0.1, so h_max is 0.1 (limit 10.05),
+        // not the project's 0.2 (limit 10.1).
+        ProjectState s;
+        make_project(s);
+        obj0(s).config.set("layer_height", 0.1);
+        REQUIRE_THROWS_AS(add(s, {}, {10.08}), bambu_cli::InvalidStateError);
+        REQUIRE(add(s, {}, {10.05}).size() == 1);
+    }
+    SECTION("non-grid: the project height counts while an object uses it") {
+        ProjectState s;
+        make_project(s);
+        REQUIRE(bambu_cli::add_object_to_plate(
+            s, P1, bambu_cli_unit::fixture_stl("cube.stl"), "cube2").ok);
+        obj0(s).config.set("layer_height", 0.1);   // cube2 keeps 0.2
+        REQUIRE(add(s, {}, {10.08}).size() == 1);
     }
     SECTION("non-grid: h_max includes a larger object layer height") {
         ProjectState s;
@@ -384,6 +401,64 @@ TEST_CASE("add_pauses: top layer", "[unit][pause]") {
         REQUIRE(add(s, {}, {10.14}).size() == 1);
         REQUIRE_THROWS_AS(add(s, {}, {10.16}), bambu_cli::InvalidStateError);
     }
+}
+
+// A raft lifts every object layer (Slicing.cpp create_from_config:
+// object_print_z_min). Reference: 0.4 nozzle, 0.2 layers, so 3 raft layers
+// are 0.2 + 0.3 + 0.3, plus raft_contact_distance 0.1 (not snapped to the
+// layer grid: independent_support_layer_height is on): the 10 mm cube tops
+// out at 10.9, and the limit is 10.9 + 0.2/2 = 11.0.
+TEST_CASE("add_pauses: a raft raises the non-grid top", "[unit][pause]") {
+    ProjectState s;
+    make_project(s);
+    SECTION("project raft_layers") {
+        set_project(s, "raft_layers", "3");
+    }
+    SECTION("object raft_layers") {
+        obj0(s).config.set("raft_layers", 3);
+    }
+    // Heights in the top millimetre, refused before the fix.
+    REQUIRE(add(s, {}, {10.2, 10.6, 10.9}).size() == 3);
+    REQUIRE_THROWS_WITH(add(s, {}, {11.05}),
+                        Catch::Contains("above the top") &&
+                        Catch::Contains("(height 10.9 mm)"));
+    REQUIRE_NOTHROW(bambu_cli::check_pause_z(s, 0, 10.6));
+    for (const auto& i : bambu_cli::list_pauses(s, P1)[0].items)
+        CHECK(i.status == "layer_unknown");
+}
+
+TEST_CASE("add_pauses: the raft gap follows the slicer's snapping",
+          "[unit][pause]") {
+    // independent_support_layer_height off: the 0.1 contact gap snaps up to
+    // one 0.2 layer, so the top is 11.0 (limit 11.1).
+    ProjectState s;
+    make_project(s);
+    set_project(s, "raft_layers", "3");
+    set_project(s, "independent_support_layer_height", "0");
+    REQUIRE(add(s, {}, {11.05}).size() == 1);
+    REQUIRE_THROWS_WITH(add(s, {}, {11.15}), Catch::Contains("(height 11 mm)"));
+}
+
+TEST_CASE("add_pauses: an object raft_layers 0 cancels the project raft's lift",
+          "[unit][pause]") {
+    ProjectState s;
+    make_project(s);
+    set_project(s, "raft_layers", "3");     // still non-grid
+    obj0(s).config.set("raft_layers", 0);   // but this object has no raft
+    REQUIRE_THROWS_AS(add(s, {}, {10.11}), bambu_cli::InvalidStateError);
+    REQUIRE(add(s, {}, {10.1}).size() == 1);
+}
+
+TEST_CASE("add_pauses: a raft in multi-nozzle mode skips the top check",
+          "[unit][pause]") {
+    ProjectState s;
+    make_project(s);
+    set_project(s, "multi_nozzle_diameter_mode", "1");
+    set_project(s, "raft_layers", "3");
+    REQUIRE(add(s, {}, {50.0}).size() == 1);
+    const auto items = bambu_cli::list_pauses(s, P1)[0].items;
+    REQUIRE(items.size() == 1);
+    CHECK(items[0].status == "layer_unknown");
 }
 
 TEST_CASE("add_pauses: top layer beats conflicts", "[unit][pause]") {

@@ -37,17 +37,15 @@ auto memory.
 - **`bambu-cli 0.2.0` (2026-12-04)** changed `object add` placement. Its
   `status.md` entry records unit, e2e, guide and abox A/B checks, but no
   Bambu Studio open + slice.
-- **`bambu-cli 0.3.0` plate pauses (2026-12-11): pending.** The
-  `plate add-pause` / `remove-pause` / `list-pauses` verbs and the
-  `plate.add-pause` / `plate.remove-pause` manifest ops pass the suite and
-  a CLI smoke, but no CLI-made pause has been opened and sliced in Bambu
-  Studio. The recipe is `manual-test.md` Step 25: the slider tick at the
-  intended layer, `M400 U1` after that layer's `; CHANGE_LAYER`, a GUI
-  "Save As" whose `Metadata/custom_gcode_per_layer.xml` matches the CLI's,
-  and `plate remove` keeping each plate's pauses. The deploy to
-  `bambu-cli-bin` waits for it (plan
+- **`bambu-cli 0.3.0` plate pauses (2026-12-11): partly signed off.**
+  `manual-test.md` Step 25 checks A (slider tick at the intended layer on
+  each plate) and D (`plate remove` keeps each plate's pause) passed in
+  Bambu Studio on 2026-12-11. Still open: check B (`; PAUSE_PRINTING` /
+  `M400 U1` right after layer 13's `; CHANGE_LAYER` in exported G-code)
+  and check C (a GUI "Save As" whose
+  `Metadata/custom_gcode_per_layer.xml` matches the CLI's). Plan
   `docs/superpowers/plans/2026-12-11-plate-pause-at-layer.md`, steps 10
-  and 11).
+  and 11.
 
 ## Deployment
 

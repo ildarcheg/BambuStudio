@@ -392,7 +392,9 @@ std::vector<PausePoint> remove_pauses(ProjectState& state,
 //   type:   "pause" | "custom" | "template" | "color_change" | "tool_change"
 //           | "unknown"
 //   layer:  1-based layer in grid mode when on the grid, else 0 (null)
-//   status: "above_top" > "off_grid" > "layer_unknown" > "ok" (precedence)
+//   status: "above_top" > "first_layer" > "off_grid" > "layer_unknown" > "ok"
+//           (precedence; non-grid plates give "layer_unknown" for any item
+//           that is neither above_top nor first_layer)
 struct ListedPlateItem {
     std::string type;
     double      z     = 0.0;

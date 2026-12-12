@@ -77,7 +77,10 @@ nothing added to `PATH`.
     Items stored under a plate number the project doesn't have (a file can
     carry them) are checked too, since Bambu Studio's save code writes them
     all, and are named `custom G-code map key <k> (no such plate)`; any
-    `plate remove` drops them. This applies to every command that saves,
+    plate removal drops them. Because a standalone `plate add` saves (and
+    is refused) first, the message suggests one `project apply` manifest
+    that adds and then removes a scratch plate. `inspect` and
+    `list-pauses` don't show such items. This applies to every command that saves,
     and to `project apply --dry-run`; nothing is written. Without the
     check, Bambu Studio's own save code would crash on such a project.
   - While it saves, the command briefly creates `<out>.tmp.3mf` and
@@ -409,7 +412,7 @@ order, and the first failure decides the exit code:
 | 1 | A `--z` off the layer grid or at the first layer's top; two of the requested pauses on the same layer. |
 | 7 | The plate prints by object (`print_sequence`, with the plate's own setting winning over the project's), or uses spiral vase mode; `machine_pause_gcode` is missing or empty; the plate has no printable object. |
 | 7 | `--layer` without a regular layer grid (see above). |
-| 7 | A pause above the plate's top layer, which the slicer would silently skip. With a regular grid that is a layer that doesn't exist for the tallest object; otherwise a height more than half the largest layer height in use above the tallest object. |
+| 7 | A pause above the plate's top layer, which the slicer would silently skip. With a regular grid that is a layer that doesn't exist for the tallest object; otherwise a height more than half the largest layer height in use above the tallest object's top, which a raft raises by its own thickness plus its contact gap (worked out as the slicer does). With a raft in `multi_nozzle_diameter_mode` the top can't be predicted, so this check is skipped. |
 | 5 | A pause already on that layer. |
 | 7 | Another kind of per-layer item (a colour change, custom G-code) already on that layer. Bambu Studio allows one item per layer. |
 
@@ -470,7 +473,8 @@ Lists every per-layer item on every plate, or on one plate with `--plate`
 - `layer` is the item's layer when it sits exactly on a layer top of a
   regular grid, otherwise `null`.
 - `status`, first match wins:
-  - `above_top`: above the plate's top layer; the slicer skips it.
+  - `above_top`: above the plate's top layer (worked out as for
+    `add-pause`); the slicer skips it.
   - `first_layer`: the slicer would fire it before layer 1, i.e. before
     anything prints. With a regular grid: within half a layer of the first
     layer's top, or below it (`layer` is 1 when exactly on that top).
@@ -478,6 +482,8 @@ Lists every per-layer item on every plate, or on one plate with `--plate`
     makes these.
   - `off_grid`: regular grid, but not on a layer top.
   - `layer_unknown`: no regular grid, so the layer can't be worked out.
+    This is the normal status of a `--z` pause on such a plate, not a
+    problem.
   - `ok`: on a layer top, within the plate's height.
 
 **Pauses go stale.** A pause is a fixed height. A later change to the

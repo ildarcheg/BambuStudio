@@ -116,6 +116,17 @@ TEST_CASE("save_project: orphan map key is checked and labelled as no plate",
     REQUIRE(c.exit_code == 7);
     REQUIRE(c.error_code == "invalid_state");
     REQUIRE(c.error_message == r.error_message);
+    // The hint is one manifest, since a standalone `plate add` saves first.
+    REQUIRE(r.error_message.find("one `project apply") != std::string::npos);
+
+    // Following it (add then remove a scratch plate in one run) drops the
+    // orphan, and the project saves.
+    REQUIRE(bambu_cli::add_plate(state, "tmp").ok);
+    REQUIRE(bambu_cli::remove_plate(state, "tmp").ok);
+    REQUIRE(state.model.plates_custom_gcodes.count(4) == 0);
+    auto ok = bambu_cli::save_project(state, dst);
+    INFO("save_project after the hint: " << ok.error_message);
+    REQUIRE(ok.ok);
 }
 
 TEST_CASE("save_project: pause/template keys present but empty -> saves and "
