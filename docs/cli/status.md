@@ -1738,3 +1738,38 @@ installed copy with only `System32` on `PATH`: the Step 25 manifest
 applied (8 steps, exit 0) and `list-pauses` matched; template
 `project init` + `inspect` gave plates 1, objects 1, filaments 4. Mac
 build and test of 0.3.0 still to do.
+
+## 2026-12-11: bambu-cli 0.3.0 on macOS
+
+Closes the "Mac build and test of 0.3.0 still to do" above.
+
+- **Pull:** `git pull --ff-only origin master` fast-forwarded the Mac's
+  `master` from `2a151b810` to `2d43de2bd` (4 commits: the plate-pause
+  plan, feature, review round 4 and the Windows deploy record). No local
+  commits, no forced push.
+- **Build:** `SDKROOT` pinned to `MacOSX26.5.sdk`, then
+  `cmake --build . --target bambu-cli cli_tests` in the existing
+  `build/arm64` (CMake 4.3.2, Ninja, Apple clang 21). Exit 0. Ninja
+  re-ran CMake by itself for the new test files; no manual reconfigure.
+  Only the usual upstream header warnings and the known Imath/zstd
+  `ld` version warnings.
+- **Tests:** `cli_tests.app/Contents/MacOS/cli_tests`: all passed,
+  584 test cases / 5812 assertions, the same as Windows.
+- **Deploy:** `~/Documents/bambu-cli-bin` backed up to
+  `~/Documents/bambu-cli-bin.0.2.0`, then
+  `cmake --install build/arm64 --config Release --component bambu-cli
+  --prefix ~/Documents/bambu-cli-bin`: exit 0, one file (`bambu-cli`,
+  ~63.9 MB), the Apple install guard passed and `otool -L` lists only
+  `/usr/lib` and `/System/Library`. `bambu-cli --version` prints
+  `bambu-cli 0.3.0`.
+- **Smoke of the installed binary**, all exit 0:
+  - Step 25 of `manual-test.md` (CLI part): the 8-op manifest applied
+    (`"steps_applied":8`); `list-pauses` printed "Plate 01 test" pause
+    z=2.6 layer=13 ok, "Spacer" 0 pauses, "PauseC" pause z=4 layer=20
+    ok. After `plate remove --name Spacer` and `plate center --plate
+    PauseC`, both pauses were kept and PauseC is plate 2.
+  - Fresh project from `build.md` "Post-build smoke": init, plate add,
+    object add, three `config set`, then `inspect` gave plates 2,
+    objects 1, filaments 4, pauses 0.
+- The Bambu Studio layer-2 checks of Step 25 (slider, G-code, GUI save
+  round trip) were not run on the Mac.

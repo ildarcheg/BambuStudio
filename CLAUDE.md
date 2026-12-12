@@ -114,7 +114,7 @@ macOS: pin `SDKROOT` to `MacOSX26.5.sdk` and configure with
 `-DCMAKE_POLICY_VERSION_MINIMUM=3.5`; the recipe is in
 `docs/cli/build.md`.
 
-Last green: 479 cases / 4488 assertions on both machines (2026-12-04).
+Last green: 584 cases / 5812 assertions on both machines (2026-12-11).
 
 ## Install and deploy
 
