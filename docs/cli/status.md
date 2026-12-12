@@ -1725,3 +1725,16 @@ their plates (now plates 1 and 2). Opened in Bambu Studio by the user:
 Spacer) and **check D** (after the plate removal, each plate shows only
 its own pause) **passed**. Checks B (exported G-code) and C (GUI Save As
 XML comparison) were not run.
+
+## 2026-12-11: bambu-cli 0.3.0 deployed and pushed (Windows)
+
+Local `master` was rebased onto `origin/master` (`2a151b810`, the
+CLAUDE.md blank-line fix pushed earlier), so the plate-pause commits went
+up as a fast-forward: no forced push, no archive tag. Deploy:
+`bambu-cli-bin` backed up to `bambu-cli-bin.0.2.0`, then
+`cmake --install build_v20902 --component bambu-cli` (exit 0, 13 files,
+~18.2 MB). `bambu-cli --version` prints `bambu-cli 0.3.0`. Smoke of the
+installed copy with only `System32` on `PATH`: the Step 25 manifest
+applied (8 steps, exit 0) and `list-pauses` matched; template
+`project init` + `inspect` gave plates 1, objects 1, filaments 4. Mac
+build and test of 0.3.0 still to do.
