@@ -21,7 +21,11 @@ Round-0 audit (every file, every feature, every integration point) is
   `save_project` (step 5) and `atomic_copy`. After the write a
   three-check invariant guard (`invariant_guard.cpp`) verifies rels
   target resolution, per-plate thumbnails and the vector-config round
-  trip.
+  trip. Before any scratch file is touched, `check_custom_gcode_keys`
+  (step 0, since 2026-12-11) refuses a project whose pause / template
+  items lack `machine_pause_gcode` / `template_custom_gcode`, which
+  `store_bbs_3mf` would dereference as null. It is public (`io.hpp`) so
+  `project apply --dry-run` runs it too.
 - **Link surface** is narrowed on purpose:
   `src/cli/stubs_for_libslic3r.cpp` no-ops the `Slic3r::Http` and
   `BBL_Encrypt` symbols that libslic3r's `LogSink.cpp` pulls in. Do not
@@ -37,7 +41,13 @@ Round-0 audit (every file, every feature, every integration point) is
 - **`project apply`** (M12) dispatches a JSON manifest of mutations
   against the same `project_ops` functions in a single load/save cycle,
   via a `HandlerRegistry` of `HandlerEntry{ fn, overrides }` (one entry
-  per op).
+  per op). Since 2026-12-11 `plate.add-pause` records what it adds in
+  `ProjectState::added_pauses`, and `recheck_added_pauses` re-checks
+  those pauses after the op loop, before save.
+- **Data-returning mutations:** `commands/mutation_runner.hpp` has two
+  `run_mutation` overloads. A mutator returning `std::string` gives the
+  message only; one returning `MutationOutput{message, data}` (the pause
+  verbs) also fills the JSON `data`.
 - **Exit codes** (`exit_codes.hpp`, 0–9) come from
   `exception_dispatch::dispatch`. Schema-shape errors throw
   `ManifestFieldError` (a `std::invalid_argument` subclass), which

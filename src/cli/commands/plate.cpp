@@ -5,12 +5,89 @@
 #include "../extern/CLI11/CLI11.hpp"
 #include "mutation_runner.hpp"
 
+#include <cctype>
+#include <cerrno>
+#include <climits>
+#include <cmath>
+#include <cstdlib>
 #include <memory>
 #include <sstream>
 #include <stdexcept>
 #include <typeindex>
+#include <vector>
 
 namespace bambu_cli {
+
+// Split a comma list strictly: no empty elements (",,", leading or
+// trailing comma, empty string) and no surrounding whitespace in a token.
+static std::vector<std::string> split_list_strict(const std::string& s,
+                                                  const std::string& opt) {
+    std::vector<std::string> out;
+    std::string cur;
+    auto push = [&]() {
+        if (cur.empty() || std::isspace(static_cast<unsigned char>(cur.front())) ||
+            std::isspace(static_cast<unsigned char>(cur.back())))
+            throw std::invalid_argument("bad " + opt + " list: '" + s + "'");
+        out.push_back(cur);
+        cur.clear();
+    };
+    for (char ch : s) {
+        if (ch == ',') push();
+        else cur += ch;
+    }
+    push();
+    return out;
+}
+
+// "N[,N...]" -> ints. Rejects junk, out-of-int-range values and empty
+// elements (std::invalid_argument -> exit 1). Range rules (N >= 2) belong to
+// project_ops.
+static std::vector<int> parse_int_list(const std::string& s, const std::string& opt) {
+    std::vector<int> out;
+    for (const std::string& tok : split_list_strict(s, opt)) {
+        errno = 0;
+        char* end = nullptr;
+        const long long v = std::strtoll(tok.c_str(), &end, 10);
+        if (end != tok.c_str() + tok.size() || errno == ERANGE ||
+            v < INT_MIN || v > INT_MAX)
+            throw std::invalid_argument("bad " + opt + " value: '" + tok + "'");
+        out.push_back(static_cast<int>(v));
+    }
+    return out;
+}
+
+// "MM[,MM...]" -> finite doubles. Rejects junk, NaN / inf, overflow and
+// empty elements (std::invalid_argument -> exit 1).
+static std::vector<double> parse_double_list(const std::string& s, const std::string& opt) {
+    std::vector<double> out;
+    for (const std::string& tok : split_list_strict(s, opt)) {
+        errno = 0;
+        char* end = nullptr;
+        const double v = std::strtod(tok.c_str(), &end);
+        if (end != tok.c_str() + tok.size() || errno == ERANGE || !std::isfinite(v))
+            throw std::invalid_argument("bad " + opt + " value: '" + tok + "'");
+        out.push_back(v);
+    }
+    return out;
+}
+
+static nlohmann::json pause_points_json(const std::vector<PausePoint>& pts) {
+    nlohmann::json arr = nlohmann::json::array();
+    for (const PausePoint& p : pts)
+        arr.push_back({{"layer", p.layer > 0 ? nlohmann::json(p.layer) : nlohmann::json(nullptr)},
+                       {"z", p.z}});
+    return arr;
+}
+
+static std::string pause_points_text(const std::vector<PausePoint>& pts) {
+    std::ostringstream s;
+    for (size_t i = 0; i < pts.size(); ++i) {
+        if (i) s << ", ";
+        if (pts[i].layer > 0) s << "layer " << pts[i].layer << " (z " << format_z(pts[i].z) << ")";
+        else                  s << "z " << format_z(pts[i].z);
+    }
+    return s.str();
+}
 
 struct PlateAddArgs {
     std::string in_path;
@@ -189,6 +266,142 @@ void register_plate_subcommands(CLI::App& app, OutputMode* mode_out) {
                 plate_auto_orient(s, a->plate);
                 return "plate auto-oriented: " + a->plate;
             }, overrides);
+        });
+    }
+
+    // --- plate add-pause ----------------------------------------------
+    // Pause before layer N (--layer) or at a layer-top height (--z).
+    // Exit codes: 1 usage, 5 pause already there, 6 plate not found,
+    // 7 state / grid / top-layer refusal (plan 2026-12-11 section 4).
+    {
+        struct A { std::string in, plate, layers, zs, out; };
+        auto* sc = plate->add_subcommand("add-pause",
+            "add pauses to a plate: before layer N (--layer) or at a layer-top z (--z)");
+        auto a = std::make_shared<A>();
+        sc->add_option("in", a->in, "input .3mf")->required();
+        sc->add_option("--plate", a->plate, "target plate name")->required();
+        auto* o_layer = sc->add_option("--layer", a->layers,
+            "1-based object layers N[,N...] (N >= 2); the pause fires before layer N");
+        auto* o_z = sc->add_option("--z", a->zs,
+            "layer-top heights MM[,MM...] in mm");
+        sc->add_option("--output", a->out, "output .3mf (defaults to in-place)");
+        sc->callback([a, mode_out, o_layer, o_z]() {
+            OutputMode mode = (mode_out && *mode_out == OutputMode::Json)
+                              ? OutputMode::Json : OutputMode::Text;
+            const std::string& out = a->out.empty() ? a->in : a->out;
+            const bool has_layer = o_layer->count() > 0;
+            const bool has_z     = o_z->count() > 0;
+            run_mutation(mode, a->in, out, [&](ProjectState& s) {
+                std::vector<int>    layers;
+                std::vector<double> zs;
+                if (has_layer) layers = parse_int_list(a->layers, "--layer");
+                if (has_z)     zs     = parse_double_list(a->zs, "--z");
+                const auto added = add_pauses(s, a->plate, layers, zs);
+                MutationOutput r;
+                r.message = "pauses added to plate '" + a->plate + "': " +
+                            pause_points_text(added) + " -> " + out;
+                r.data = {{"plate", a->plate}, {"pauses", pause_points_json(added)}};
+                return r;
+            });
+        });
+    }
+
+    // --- plate remove-pause -------------------------------------------
+    // Exit codes: 1 usage, 6 plate not found or a target matched no pause,
+    // 7 --layer in non-grid mode (plan 2026-12-11 section 5).
+    {
+        struct A { std::string in, plate, layers, zs, out; bool all = false; };
+        auto* sc = plate->add_subcommand("remove-pause",
+            "remove pauses from a plate (--layer, --z, or --all)");
+        auto a = std::make_shared<A>();
+        sc->add_option("in", a->in, "input .3mf")->required();
+        sc->add_option("--plate", a->plate, "target plate name")->required();
+        auto* o_layer = sc->add_option("--layer", a->layers,
+            "1-based object layers N[,N...] whose pauses to remove");
+        auto* o_z = sc->add_option("--z", a->zs,
+            "stored pause heights MM[,MM...] (matched within 0.0011 mm)");
+        sc->add_flag("--all", a->all, "remove every pause on the plate");
+        sc->add_option("--output", a->out, "output .3mf (defaults to in-place)");
+        sc->callback([a, mode_out, o_layer, o_z]() {
+            OutputMode mode = (mode_out && *mode_out == OutputMode::Json)
+                              ? OutputMode::Json : OutputMode::Text;
+            const std::string& out = a->out.empty() ? a->in : a->out;
+            const bool has_layer = o_layer->count() > 0;
+            const bool has_z     = o_z->count() > 0;
+            run_mutation(mode, a->in, out, [&](ProjectState& s) {
+                std::vector<int>    layers;
+                std::vector<double> zs;
+                if (has_layer) layers = parse_int_list(a->layers, "--layer");
+                if (has_z)     zs     = parse_double_list(a->zs, "--z");
+                const auto removed = remove_pauses(s, a->plate, layers, zs, a->all);
+                MutationOutput r;
+                r.message = removed.empty()
+                    ? "no pauses on plate '" + a->plate + "'"
+                    : "pauses removed from plate '" + a->plate + "': " +
+                      pause_points_text(removed) + " -> " + out;
+                r.data = {{"plate", a->plate}, {"removed", pause_points_json(removed)}};
+                return r;
+            });
+        });
+    }
+
+    // --- plate list-pauses --------------------------------------------
+    // Read-only. Lists every per-plate custom G-code item (pauses and the
+    // GUI's other item types) with its status (plan section 6).
+    {
+        struct A { std::string in, plate; };
+        auto* sc = plate->add_subcommand("list-pauses",
+            "list per-plate pauses (and other custom G-code items) with their status");
+        auto a = std::make_shared<A>();
+        sc->add_option("in", a->in, "input .3mf")->required();
+        auto* o_plate = sc->add_option("--plate", a->plate, "only this plate");
+        sc->callback([a, mode_out, o_plate]() {
+            OutputMode mode = (mode_out && *mode_out == OutputMode::Json)
+                              ? OutputMode::Json : OutputMode::Text;
+            ProjectState state;
+            IoResult lr = load_project(a->in, state);
+            if (!lr.ok) { emit_error(mode, lr.error_code, lr.error_message); std::exit(lr.exit_code); }
+
+            std::vector<ListedPlatePauses> plates;
+            try {
+                if (o_plate->count() > 0 && a->plate.empty())
+                    throw std::invalid_argument("--plate must be non-empty");
+                plates = list_pauses(state, a->plate);
+            } catch (const std::exception& e) {
+                auto d = exception_dispatch::dispatch(e);
+                emit_error(mode, d.code, d.message);
+                std::exit(d.exit_code);
+            }
+
+            emit_list_response<ListedPlatePauses>(
+                mode, "plate list-pauses", "plate_count", "plates", plates,
+                [](const ListedPlatePauses& p) -> nlohmann::json {
+                    nlohmann::json items = nlohmann::json::array();
+                    for (const auto& it : p.items)
+                        items.push_back({
+                            {"type",   it.type},
+                            {"z",      it.z},
+                            {"layer",  it.layer > 0 ? nlohmann::json(it.layer)
+                                                    : nlohmann::json(nullptr)},
+                            {"status", it.status},
+                        });
+                    return {
+                        {"plate",       p.plate},
+                        {"index",       p.index},
+                        {"pause_count", p.pause_count},
+                        {"items",       items},
+                    };
+                },
+                [](std::size_t, const ListedPlatePauses& p) {
+                    std::ostringstream s;
+                    s << p.index << "  " << p.plate << "  pauses: " << p.pause_count << "\n";
+                    for (const auto& it : p.items) {
+                        s << "    " << it.type << "  z=" << format_z(it.z);
+                        if (it.layer > 0) s << "  layer=" << it.layer;
+                        s << "  " << it.status << "\n";
+                    }
+                    return s.str();
+                });
         });
     }
 }

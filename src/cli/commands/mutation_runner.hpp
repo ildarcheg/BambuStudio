@@ -36,6 +36,7 @@
 #include <cstdlib>
 #include <stdexcept>
 #include <string>
+#include <type_traits>
 #include <typeindex>
 #include <unordered_map>
 #include <utility>
@@ -58,7 +59,22 @@ namespace bambu_cli {
 using MutationExceptionMap =
     std::unordered_map<std::type_index, std::pair<int, std::string>>;
 
+// What a data-returning mutator gives back: the success message and the
+// JSON `data` payload emit_ok puts in the envelope (null omits it).
+struct MutationOutput {
+    std::string    message;
+    nlohmann::json data;
+};
+
+namespace mutation_detail {
 template <typename Mutator>
+inline constexpr bool returns_output_v = std::is_same_v<
+    std::decay_t<std::invoke_result_t<Mutator&, ProjectState&>>, MutationOutput>;
+} // namespace mutation_detail
+
+// Message-only mutator: returns the success message (std::string).
+template <typename Mutator,
+          std::enable_if_t<!mutation_detail::returns_output_v<Mutator>, int> = 0>
 void run_mutation(OutputMode mode,
                   const std::string& in_path,
                   const std::string& out_path,
@@ -89,6 +105,42 @@ void run_mutation(OutputMode mode,
     }
 
     emit_ok(mode, "ok", success_msg);
+}
+
+// Data-returning mutator: returns MutationOutput; its data goes into the
+// JSON envelope's `data`. Same load / dispatch / save envelope as above.
+template <typename Mutator,
+          std::enable_if_t<mutation_detail::returns_output_v<Mutator>, int> = 0>
+void run_mutation(OutputMode mode,
+                  const std::string& in_path,
+                  const std::string& out_path,
+                  Mutator&& mut,
+                  const MutationExceptionMap& overrides = {})
+{
+    ProjectState state;
+    IoResult lr = load_project(in_path, state);
+    if (!lr.ok) {
+        emit_error(mode, lr.error_code, lr.error_message);
+        std::exit(lr.exit_code);
+    }
+
+    MutationOutput result;
+    try {
+        result = mut(state);
+    } catch (const std::exception& e) {
+        auto d = bambu_cli::exception_dispatch::dispatch(e, overrides);
+        emit_error(mode, d.code, d.message);
+        std::exit(d.exit_code);
+    }
+
+    const std::string& out = out_path.empty() ? in_path : out_path;
+    IoResult sr = save_project(state, out);
+    if (!sr.ok) {
+        emit_error(mode, sr.error_code, sr.error_message);
+        std::exit(sr.exit_code);
+    }
+
+    emit_ok(mode, "ok", result.message, result.data);
 }
 
 } // namespace bambu_cli

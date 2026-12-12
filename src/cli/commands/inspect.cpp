@@ -1,5 +1,6 @@
 #include "../io.hpp"
 #include "../json_output.hpp"
+#include "../project_ops.hpp"
 #include "../project_state.hpp"
 #include "../extern/CLI11/CLI11.hpp"
 
@@ -40,18 +41,21 @@ void register_inspect_subcommands(CLI::App& app, OutputMode* mode_out) {
         size_t plates    = state.plate_data.size();
         size_t objects   = total_object_count(state.model);
         size_t filaments = filament_slot_count(state.project_config);
+        // PausePrint items under map keys < plate count (plan 2026-12-11).
+        int    pauses    = project_pause_count(state);
 
         if (mode == OutputMode::Json) {
             nlohmann::json data = {
                 {"plate_count",    plates},
                 {"object_count",   objects},
                 {"filament_count", filaments},
+                {"pause_count",    pauses},
             };
             emit_ok(mode, "ok", "inspect ok", data);
         } else {
             std::ostringstream msg;
             msg << "plates: " << plates << "  objects: " << objects
-                << "  filaments: " << filaments;
+                << "  filaments: " << filaments << "  pauses: " << pauses;
             emit_ok(mode, "ok", msg.str());
         }
     });

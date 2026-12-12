@@ -1,5 +1,6 @@
 #include "io.hpp"
 #include "invariant_guard.hpp"
+#include "project_ops.hpp"   // first_custom_gcode_holder
 
 #include "libslic3r/Format/bbs_3mf.hpp"
 #include "libslic3r/Model.hpp"
@@ -304,7 +305,46 @@ static void build_plate_thumbnail(const Slic3r::PlateData* pd,
     fill_placeholder_thumbnail(td);
 }
 
+// Pre-store check for the per-plate custom G-code map. The exporter
+// resolves PausePrint / Template items through a const opt_string() on
+// the project config (bbs_3mf.cpp _add_custom_gcode_per_print_z_file_to_archive),
+// which dereferences null when the key is MISSING (an empty value is
+// fine). It writes every map key, so every key is scanned, orphan keys
+// (no such plate) included.
+IoResult check_custom_gcode_keys(const ProjectState& state) {
+    IoResult r;
+    struct Need {
+        Slic3r::CustomGCode::Type type;
+        const char*               key;
+        const char*               label;
+    };
+    static const Need needs[] = {
+        {Slic3r::CustomGCode::PausePrint, "machine_pause_gcode",   "pause"},
+        {Slic3r::CustomGCode::Template,   "template_custom_gcode", "template"},
+    };
+    for (const Need& n : needs) {
+        if (state.project_config.has(n.key)) continue;
+        const CustomGCodeHolder h = first_custom_gcode_holder(state, n.type);
+        if (!h.found) continue;
+        r.exit_code = to_int(ExitCode::invalid_state);
+        r.error_code = "invalid_state";
+        r.error_message = std::string(n.key) + " missing; " + h.where + " has " +
+                          n.label + " items: set it with `config set <in.3mf> --key " +
+                          n.key + " --value <gcode>`, or " + h.remove_hint;
+        return r;
+    }
+    r.ok = true;
+    return r;
+}
+
 IoResult save_project(const ProjectState& state, const std::string& out_path) {
+    // 0. Refuse a store that would crash in the exporter (missing pause /
+    //    template G-code key). Runs before any scratch file is touched, so
+    //    nothing is left on disk.
+    {
+        IoResult cr = check_custom_gcode_keys(state);
+        if (!cr.ok) return cr;
+    }
     IoResult r;
 
     // 1. Atomic temp path. Clean any stale leftover via the non-throwing

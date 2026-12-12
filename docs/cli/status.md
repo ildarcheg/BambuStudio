@@ -1506,3 +1506,167 @@ one.
   - `bambu_cli_path()` needs its path constants;
   - the separators in `config list` output;
   - `--changed-only` hides keys set to their default.
+
+## 2026-12-11 — Per-plate pause at layer (`bambu-cli 0.3.0`)
+
+Plan: `docs/superpowers/plans/2026-12-11-plate-pause-at-layer.md`
+(revision 4). Uncommitted at the time of this entry. Pauses go through
+libslic3r's own `Model::plates_custom_gcodes` and `store_bbs_3mf`; no
+upstream change.
+
+### Feature
+
+- **Commands:** `plate add-pause <in> --plate <name> [--layer N,...]
+  [--z MM,...]`, `plate remove-pause ... (--layer / --z | --all)` and the
+  read-only `plate list-pauses <in> [--plate <name>]`.
+  - `--layer N` pauses before layer N (N >= 2), stored at the layer top
+    `first + (N-1)*h`.
+  - `--layer` needs a regular grid. It is refused with exit 7 "use --z"
+    under raft, precise Z, an object layer-height override, a variable
+    profile, a height range, multi-nozzle-diameter mode, or a missing
+    `layer_height`.
+  - Add checks run in plan order: usage (1), plate (6), grid-dependent
+    usage (1), state (7), grid (7), top layer (7), conflicts (5 for a
+    pause, 7 for another item type).
+  - `list-pauses` reports every per-layer item with a status:
+    `above_top` > `off_grid` > `layer_unknown` > `ok`.
+- **Manifest ops** `plate.add-pause` / `plate.remove-pause` (`plate`,
+  `layers`, `z`, `all`). After the op loop, and on `--dry-run`, the pauses
+  the run added are re-checked against the final state. A failure is exit 7
+  with the add step's `step` / `op`.
+- **`inspect`** gains `pause_count` (project-wide); its text adds
+  `pauses: N`.
+- `run_mutation` gains a `MutationOutput{message, data}` overload for the
+  pause verbs' JSON `data`.
+
+### Two pre-existing bugs fixed
+
+- **Save crash.** `store_bbs_3mf` null-dereferences `machine_pause_gcode`
+  (or `template_custom_gcode`) when the key is missing and a pause (or
+  template) item exists. This affected GUI-authored pauses too.
+  - `save_project` now refuses such a project first with exit 7,
+    `machine_pause_gcode missing; plate <n> has pause items`, leaving no
+    scratch file.
+  - Project-level `config unset` of either key, and `config set` of an
+    empty `machine_pause_gcode`, are refused with exit 7 while matching
+    items exist. This covers single and batch forms.
+- **`plate remove` left pauses on the wrong plate.** It now re-keys
+  `plates_custom_gcodes`: drop the removed plate's entry, shift higher
+  keys down, drop orphans. `plate add` clears an orphan entry at its new
+  index. The GUI's `delete_plate` still has this bug, so this is an
+  intentional divergence (`open-items.md`).
+- Logged, not fixed (`open-items.md`): `plate remove` leaves the removed
+  plate's `wipe_tower_x/y` entry; later plates' thumbnails shift in
+  unsliced projects; plate verbs need a `--plate-index`.
+
+### Version
+
+- `src/cli/main.cpp`: `bambu-cli 0.2.0` → `0.3.0`. No test asserts the
+  string (`test_json_and_exit_codes.cpp` checks only the exit code).
+
+### Verification (Windows, `build_v20902`)
+
+- Build: `bambu-cli` and `cli_tests`, `--parallel 2`, exit 0, no compile
+  errors, no `LNK4088`.
+- `cli_tests`: **571 cases / 5598 assertions, all green, exit 0** (580 /
+  5776 after the review addendum below). That
+  is 479 / 4488 plus 92 new cases in 8 files:
+  - `unit/test_plate_pauses.cpp` (38), `unit/test_apply_pauses.cpp` (15),
+    `unit/test_custom_gcode_plates.cpp` (10);
+  - `e2e/test_plate_pauses.cpp` (10), `e2e/test_apply_pauses.cpp` (8),
+    `e2e/test_custom_gcode_config.cpp` (5);
+  - `roundtrip/test_custom_gcode_save.cpp` (4),
+    `roundtrip/test_plate_pauses_save.cpp` (2).
+
+  The run left no new `bambu_cli_test_*` in `%TEMP%`.
+- **Smoke, real binary.** Scratch project from `tests/cli/fixtures/reference.3mf`
+  (0.2 mm layers, `M400 U1`) plus `cube.stl` (10 mm, top layer 50) and
+  `cylinder.stl`:
+  - `--version` → `bambu-cli 0.3.0`.
+  - `add-pause --layer 13` → `layer 13 (z 2.6)`. `--json add-pause --layer
+    20,40 --z 1.0` → `pauses` at layers 5 / 20 / 40, z 1 / 4 / 8.
+  - `list-pauses --json` → `ok` items with `layer` and `z`. `inspect
+    --json` → `pause_count: 5`.
+  - Refusals, each with the expected exit:
+    - `--layer 1`: 1;
+    - a repeat of layer 13: 5;
+    - `--z 2.65`: 1, naming 2.6 (layer 13) and 2.8 (layer 14);
+    - `--z 0.2`: 1;
+    - `--layer 9999`: 7, top layer 50;
+    - unknown plate: 6;
+    - `--layer 6 --z 1.2`: 1, same layer;
+    - `config unset` of `machine_pause_gcode`, or `config set` of it to
+      empty: 7;
+    - `--layer` after an object `layer_height` override: 7 "use --z".
+      `list-pauses` then shows `layer_unknown`.
+  - `remove-pause --layer 20 --z 8` removed two. Exits for bad input: no
+    match 6; `--layer 1` 1; `--all` with `--z` 1; no target 1. `--all` on
+    a plate without pauses: exit 0, `removed: []`.
+  - `plate remove` of an emptied middle plate moved the third plate's
+    pause to plate 2, as did the manual-test Step 25 recipe. Its saved
+    `custom_gcode_per_layer.xml` has `top_z` 2.6 on plate 1 and 4 on
+    plate 2, `type="1"`, `gcode="M400 U1"`, mode `MultiAsSingle`.
+  - Manifests:
+    - add-pause, then `config.set print_sequence "by object"`, under
+      `--dry-run`: exit 7, `step: 1`, `op: plate.add-pause`, message
+      ending `(re-checked after the last step)`, nothing written;
+    - add then remove in one run: exit 0;
+    - `"layers": []` and `"layers": [1]`: exit 1.
+- Docs: `reference.md` (three verbs, two ops, re-check, `pause_count`,
+  refusals, save precheck), a "Pauses" section in
+  `3mf-from-stl-guide.md`, `manual-test.md` Step 25, `open-items.md`,
+  `architecture.md`.
+
+### Still pending
+
+- **GUI sign-off** (`manual-test.md` Step 25): slider tick, pause G-code,
+  GUI-save XML diff, `plate remove` in Bambu Studio. Not done.
+- **macOS** build and suite run: not done.
+- **Deploy** to `bambu-cli-bin`: not done, and waits for the sign-off.
+  The consumer still has 0.2.0.
+- orca-cli parity for pauses (`open-items.md`).
+
+### Review addendum (same day)
+
+Five fixes from the final review round:
+
+1. **`--dry-run` now runs the save precheck.** `check_custom_gcode_keys` is
+   declared in `io.hpp`; `project apply` calls it after the pause re-check
+   on dry and real runs (exit 7, `invalid_state`). `save_project` keeps its
+   own call. The `--dry-run` caveat in `reference.md` is gone.
+2. **Actionable messages.** The save precheck and the `config set`/`unset`
+   refusals name `plate N ('name')` and the next step (`config set ...
+   --key machine_pause_gcode`, or `plate remove-pause ... --all`; template
+   items: remove them in Bambu Studio). A map key with no plate is named
+   `custom G-code map key K (no such plate)`; it is still checked, since
+   the exporter writes every key, and any `plate remove` drops it.
+3. **Re-check catches a lost grid.** `AddedPause::added_in_grid` (from the
+   new `PausePoint::grid`) records that the add ran in grid mode. If the
+   plate has left grid mode by the end (a raft, an object layer-height
+   override, ...), the re-check fails with exit 7 on the add step:
+   `layer mapping changed since the pause was added: <reason>; re-add it
+   with --z`. New `plate_grid_blocker` reuses the grid-guard code. A `--z`
+   add made in non-grid mode is unaffected.
+4. **Text z precision.** New `format_z`: 6 decimals, trailing zeros and
+   `.` trimmed (`100.1375`, not `100.138`). Used by every pause message
+   and the pause verbs' text output; JSON unchanged.
+5. **`list-pauses` status `first_layer`** for an item the slicer fires
+   before layer 1: grid mode, in layer 1's window or below (`layer` stays
+   1 when exactly on its top); non-grid, at or below the first layer's top
+   (+1e-4). Precedence `above_top` > `first_layer` > `off_grid` >
+   `layer_unknown` > `ok`.
+
+Docs: `reference.md` (dry-run, precheck and refusal messages, re-check,
+statuses, text precision); `3mf-from-stl-guide.md` notes that `status`
+describes height only (by-object, spiral vase or an empty pause G-code
+still list `ok`; check `config list`).
+
+Verification (Windows, `build_v20902`): build exit 0, no `LNK4088`;
+`cli_tests` **580 cases / 5776 assertions, all green**. The 9 new cases:
+`unit/test_plate_pauses.cpp` +3 (`first_layer`, `format_z`,
+`PausePoint::grid` / `plate_grid_blocker`), `unit/test_apply_pauses.cpp`
++1 (lost grid, four sections), `unit/test_custom_gcode_plates.cpp` +1
+(refusal messages), `roundtrip/test_custom_gcode_save.cpp` +1 (orphan key;
+the precheck test now asserts the next-step text),
+`e2e/test_apply_pauses.cpp` +3 (lost grid incl. `--dry-run`, non-grid
+`--z` add unaffected, `--dry-run` save precheck).

@@ -41,7 +41,7 @@ $stldir  = ".\tests\cli\fixtures\local\stls"
 ```
 
 **Expected:**
-- `--version` prints `bambu-cli 0.2.0` (exit 0).
+- `--version` prints `bambu-cli 0.3.0` (exit 0).
 - `--help` prints the subcommand list. The first line of the description reads
   `bambu-cli -- compose .3mf project files for Bambu Studio` (two hyphens, no
   em-dash). Exit 0.
@@ -571,11 +571,134 @@ show `layer_height = 0.16` and the line-width override. The canonical
 
 ---
 
+## Step 25: plate pauses -- add, slice, GUI round trip, plate remove (0.3.0)
+
+Builds a three-plate project with one pause on the first and one on the
+third plate, then removes the empty middle plate. Verifies that Bambu
+Studio shows each pause at the intended layer, emits the pause G-code
+there, writes the same `custom_gcode_per_layer.xml` as the CLI, and that
+`plate remove` keeps the third plate's pause with it. `reference.3mf` has
+0.2 mm layers (first layer 0.2 mm) and `machine_pause_gcode = M400 U1`.
+
+```powershell
+$root = "$env:TEMP\bambu-pause-signoff"
+New-Item -ItemType Directory -Force $root | Out-Null
+Copy-Item "$pwd\tests\cli\fixtures\reference.3mf" "$root\in.3mf" -Force
+$cube = ("$pwd\tests\cli\fixtures\stls\cube.stl").Replace('\','\\')
+$cyl  = ("$pwd\tests\cli\fixtures\stls\cylinder.stl").Replace('\','\\')
+$mf = @"
+{"version":1,"operations":[
+  {"op":"plate.add","name":"Spacer"},
+  {"op":"plate.add","name":"PauseC"},
+  {"op":"object.add","plate":"Plate 01 test","stl":"$cube","name":"cube_pause"},
+  {"op":"object.add","plate":"PauseC","stl":"$cyl","name":"cyl_pause"},
+  {"op":"plate.center","plate":"Plate 01 test"},
+  {"op":"plate.center","plate":"PauseC"},
+  {"op":"plate.add-pause","plate":"Plate 01 test","layers":[13]},
+  {"op":"plate.add-pause","plate":"PauseC","layers":[20]}
+]}
+"@
+Set-Content -Path "$root\m.json" -Value $mf
+& $cli --json project apply "$root\in.3mf" --manifest "$root\m.json" --output "$root\out.3mf"
+Write-Host "exit: $LASTEXITCODE"
+& $cli plate list-pauses "$root\out.3mf"
+Write-Host "exit: $LASTEXITCODE"
+```
+
+**Expected:** `apply` exits 0 with `"steps_applied":8`. `list-pauses`
+exits 0 and prints:
+```
+1  Plate 01 test  pauses: 1
+    pause  z=2.6  layer=13  ok
+2  Spacer  pauses: 0
+3  PauseC  pauses: 1
+    pause  z=4  layer=20  ok
+```
+
+**[BS layer-2 check] A: pause on the slider.** Open `$root\out.3mf` in
+Bambu Studio.
+1. On "Plate 01 test", click **Slice plate**. The vertical layer slider in
+   the preview shows a pause tick at layer **13**, height **2.60**
+   (hover it: "Pause"). No other tick.
+2. Same on "PauseC": one pause tick at layer **20**, height **4.00**.
+3. "Spacer" has no objects and no ticks.
+
+**[BS layer-2 check] B: pause G-code.** Export the "Plate 01 test" G-code
+(**Export plate sliced file** → G-code, or Export G-code) to
+`$root\plate1.gcode`, then:
+
+```powershell
+Select-String -Path "$root\plate1.gcode" -Pattern "; PAUSE_PRINTING" -Context 12,2
+```
+
+**Expected:** exactly one match. The two lines after it are the pause
+G-code, `M400 U1`. Above it, within the context, is the layer-change block
+(`; CHANGE_LAYER`, `; Z_HEIGHT: 2.6`) of layer 13, the layer that prints
+from z = 2.4 to 2.6, and none of layer 13's extrusion yet. So the printer
+stops after layer 12 and before layer 13. (`M400 U1` can also occur in
+the printer's own start or filament-change G-code; the `; PAUSE_PRINTING`
+tag marks the per-layer pause.)
+
+**[BS layer-2 check] C: GUI save round trip.** Still in Bambu Studio,
+**Save Project As** `$root\gui.3mf` without changing anything. Then
+compare the per-layer XML:
+
+```powershell
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+function Get-ZipEntryText($zip, $name) {
+    $z = [IO.Compression.ZipFile]::OpenRead($zip)
+    try { (New-Object IO.StreamReader($z.GetEntry($name).Open())).ReadToEnd() }
+    finally { $z.Dispose() }
+}
+$a = Get-ZipEntryText "$root\out.3mf" "Metadata/custom_gcode_per_layer.xml"
+$b = Get-ZipEntryText "$root\gui.3mf" "Metadata/custom_gcode_per_layer.xml"
+Compare-Object ($a -split "`n") ($b -split "`n")
+& $cli plate list-pauses "$root\gui.3mf"
+```
+
+**Expected:** `Compare-Object` prints nothing, or only differences that
+are formatting (line endings, a `<plate>` block for "Spacer" with no
+`<layer>`). The `<layer>` lines must match: `top_z="2.6..."` on
+`plate_info id="1"` and `top_z="4"` on `plate_info id="3"`, both
+`type="1"` (pause) and `gcode="M400 U1"`. `list-pauses` on the GUI file
+prints the same as on `out.3mf`. Record any other difference in
+`open-items.md`.
+
+**Plate remove keeps pauses with their plates:**
+
+```powershell
+& $cli plate remove "$root\out.3mf" --name Spacer --output "$root\out2.3mf"
+Write-Host "exit: $LASTEXITCODE"
+& $cli plate center "$root\out2.3mf" --plate PauseC
+Write-Host "exit: $LASTEXITCODE"
+& $cli plate list-pauses "$root\out2.3mf"
+Write-Host "exit: $LASTEXITCODE"
+```
+
+**Expected:** all three exit 0 (the `plate center` re-places the cylinder
+on PauseC's new grid cell; `plate remove` doesn't move objects). Output:
+```
+1  Plate 01 test  pauses: 1
+    pause  z=2.6  layer=13  ok
+2  PauseC  pauses: 1
+    pause  z=4  layer=20  ok
+```
+
+**[BS layer-2 check] D.** Open `$root\out2.3mf` in Bambu Studio. Two
+plates. Slice each: "Plate 01 test" shows its pause at layer 13 only;
+"PauseC" (now plate 2) shows its pause at layer 20 only. No pause has
+moved to the other plate.
+
+[ ] open-and-verify in Bambu Studio -- not yet signed off
+
+---
+
 ## Cleanup
 
 ```powershell
 Remove-Item $out -Force -ErrorAction SilentlyContinue
 Remove-Item "$env:TEMP\bambu-m12-signoff" -Recurse -Force -ErrorAction SilentlyContinue
+Remove-Item "$env:TEMP\bambu-pause-signoff" -Recurse -Force -ErrorAction SilentlyContinue
 ```
 
 ---

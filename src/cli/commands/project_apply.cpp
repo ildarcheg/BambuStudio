@@ -15,11 +15,16 @@
 #include <boost/nowide/fstream.hpp>
 #include <nlohmann/json.hpp>
 
+#include <algorithm>
+#include <climits>
+#include <cmath>
+#include <cstdint>
 #include <cstdlib>
 #include <fstream>
 #include <memory>
 #include <sstream>
 #include <string>
+#include <vector>
 
 namespace bambu_cli {
 
@@ -85,6 +90,144 @@ void parse_and_validate_manifest(const json& m)
 // by object.add. Thread-local so future parallel invocations remain safe.
 static thread_local std::string g_manifest_dir;
 
+// ---------- plate pause field parsing ----------
+
+namespace {
+
+struct PauseTargets {
+    bool                has_layers = false;
+    bool                has_z      = false;
+    std::vector<int>    layers;
+    std::vector<double> zs;
+};
+
+// Required, non-empty string 'plate' (an empty name would match the first
+// unnamed plate).
+std::string parse_pause_plate(const json& step, const char* op)
+{
+    if (!step.contains("plate") || !step["plate"].is_string())
+        throw ManifestFieldError(std::string(op) + ": missing or non-string 'plate'");
+    std::string plate = step["plate"].get<std::string>();
+    if (plate.empty())
+        throw ManifestFieldError(std::string(op) + ": 'plate' must be non-empty");
+    return plate;
+}
+
+// Optional 'layers' (non-empty array of integers in 2..INT_MAX, range-
+// checked on the JSON number before narrowing) and 'z' (non-empty array of
+// finite numbers). Floats, bools and strings are rejected.
+PauseTargets parse_pause_targets(const json& step, const char* op)
+{
+    PauseTargets t;
+    if (step.contains("layers")) {
+        const json& ls = step["layers"];
+        if (!ls.is_array() || ls.empty())
+            throw ManifestFieldError(std::string(op) +
+                                     ": 'layers' must be a non-empty array of integers");
+        for (const json& v : ls) {
+            if (!v.is_number_integer())
+                throw ManifestFieldError(std::string(op) + ": 'layers' entry " +
+                                         v.dump() + " is not an integer");
+            const bool in_range = v.is_number_unsigned()
+                ? v.get<std::uint64_t>() >= 2 &&
+                  v.get<std::uint64_t>() <= static_cast<std::uint64_t>(INT_MAX)
+                : v.get<std::int64_t>() >= 2 &&
+                  v.get<std::int64_t>() <= static_cast<std::int64_t>(INT_MAX);
+            if (!in_range)
+                throw ManifestFieldError(std::string(op) + ": 'layers' entry " +
+                                         v.dump() + " is out of range (2.." +
+                                         std::to_string(INT_MAX) +
+                                         "; the pause fires before layer N)");
+            t.layers.push_back(v.get<int>());
+        }
+        t.has_layers = true;
+    }
+    if (step.contains("z")) {
+        const json& zs = step["z"];
+        if (!zs.is_array() || zs.empty())
+            throw ManifestFieldError(std::string(op) +
+                                     ": 'z' must be a non-empty array of numbers");
+        for (const json& v : zs) {
+            if (!v.is_number())
+                throw ManifestFieldError(std::string(op) + ": 'z' entry " +
+                                         v.dump() + " is not a number");
+            const double z = v.get<double>();
+            if (!std::isfinite(z))
+                throw ManifestFieldError(std::string(op) + ": 'z' entry " +
+                                         v.dump() + " is not finite");
+            t.zs.push_back(z);
+        }
+        t.has_z = true;
+    }
+    return t;
+}
+
+// First plate named <name>, or nullptr.
+Slic3r::PlateData* find_plate(ProjectState& s, const std::string& name)
+{
+    for (Slic3r::PlateData* p : s.plate_data)
+        if (p && p->plate_name == name) return p;
+    return nullptr;
+}
+
+} // namespace
+
+// ---------- post-loop re-check of added pauses ----------
+
+void recheck_added_pauses(ProjectState& state)
+{
+    std::vector<AddedPause> kept;
+    for (const AddedPause& a : state.added_pauses) {
+        const auto pit = std::find(state.plate_data.begin(), state.plate_data.end(), a.plate);
+        if (a.plate == nullptr || pit == state.plate_data.end())
+            continue;                                   // plate removed
+        const int index = static_cast<int>(pit - state.plate_data.begin());
+        const auto& map = state.model.plates_custom_gcodes;
+        const auto mit  = map.find(index);
+        if (mit == map.end())
+            continue;                                   // pause removed
+        const bool present = std::any_of(
+            mit->second.gcodes.begin(), mit->second.gcodes.end(),
+            [&](const Slic3r::CustomGCode::Item& it) {
+                return it.type == Slic3r::CustomGCode::PausePrint &&
+                       std::abs(it.print_z - a.z) <= 1e-6;
+            });
+        if (!present)
+            continue;                                   // pause removed
+        kept.push_back(a);
+    }
+    std::stable_sort(kept.begin(), kept.end(),
+                     [](const AddedPause& x, const AddedPause& y) {
+                         return x.step_index < y.step_index;
+                     });
+    for (const AddedPause& a : kept) {
+        const auto pit = std::find(state.plate_data.begin(), state.plate_data.end(), a.plate);
+        const int index = static_cast<int>(pit - state.plate_data.begin());
+        // A pause added in grid mode was placed by layer arithmetic. If the
+        // plate has left grid mode since (a raft, a layer_height override,
+        // ...), the object layers moved under it although the height may
+        // still pass the non-grid checks.
+        if (a.added_in_grid) {
+            const std::string blocker = plate_grid_blocker(state, index);
+            if (!blocker.empty())
+                throw AddedPauseRecheckError(
+                    "pause at z " + format_z(a.z) + " on plate '" +
+                    state.plate_data[static_cast<size_t>(index)]->plate_name +
+                    "': layer mapping changed since the pause was added: " + blocker +
+                    "; re-add it with --z (re-checked after the last step)",
+                    a.step_index);
+        }
+        try {
+            check_pause_z(state, index, a.z);
+        } catch (const InvalidStateError& e) {
+            throw AddedPauseRecheckError(
+                std::string(e.what()) + " (re-checked after the last step)",
+                a.step_index);
+        }
+    }
+    state.added_pauses = std::move(kept);
+}
+
 // ---------- handler registry ----------
 
 HandlerRegistry::HandlerRegistry()
@@ -144,6 +287,56 @@ HandlerRegistry::HandlerRegistry()
     };
     m_handlers["plate.auto-orient"].overrides = {
         { std::type_index(typeid(std::runtime_error)), {7, "invalid_state"} },
+    };
+
+    // plate.add-pause / plate.remove-pause (plan 2026-12-11 section 3).
+    // Shape and type errors are ManifestFieldError (exit 1); semantic
+    // errors come from add_pauses / remove_pauses unchanged.
+    m_handlers[ADD_PAUSE_OP].fn = [](ProjectState& s, const json& step) {
+        require_only(step, {"op", "plate", "layers", "z"});
+        const char* op = ADD_PAUSE_OP;
+        const std::string plate = parse_pause_plate(step, op);
+        const PauseTargets t = parse_pause_targets(step, op);
+        if (!t.has_layers && !t.has_z)
+            throw ManifestFieldError(std::string(op) +
+                                     ": give 'layers', 'z' or both");
+        const auto added = add_pauses(s, plate, t.layers, t.zs);
+        // add_pauses succeeded, so the plate exists; it resolves names to
+        // the first match, as find_plate does here.
+        Slic3r::PlateData* pd = find_plate(s, plate);
+        for (const PausePoint& p : added)
+            s.added_pauses.push_back({pd, p.z, 0, p.grid});   // step_index: run_apply
+    };
+
+    m_handlers["plate.remove-pause"].fn = [](ProjectState& s, const json& step) {
+        require_only(step, {"op", "plate", "layers", "z", "all"});
+        const char* op = "plate.remove-pause";
+        const std::string plate = parse_pause_plate(step, op);
+        const PauseTargets t = parse_pause_targets(step, op);
+        bool all = false;
+        if (step.contains("all")) {
+            if (!step["all"].is_boolean())
+                throw ManifestFieldError(std::string(op) + ": 'all' must be a boolean");
+            all = step["all"].get<bool>();
+        }
+        if (all && (t.has_layers || t.has_z))
+            throw ManifestFieldError(std::string(op) +
+                                     ": 'all' is exclusive with 'layers' / 'z'");
+        if (!all && !t.has_layers && !t.has_z)
+            throw ManifestFieldError(std::string(op) +
+                                     ": give 'layers', 'z' or \"all\": true");
+        const auto removed = remove_pauses(s, plate, t.layers, t.zs, all);
+        // Stop tracking the pauses this manifest added and now removed, so
+        // a later re-add at the same z is attributed to its own step.
+        Slic3r::PlateData* pd = find_plate(s, plate);
+        auto& ap = s.added_pauses;
+        ap.erase(std::remove_if(ap.begin(), ap.end(), [&](const AddedPause& a) {
+                     if (a.plate != pd) return false;
+                     for (const PausePoint& p : removed)
+                         if (std::abs(p.z - a.z) <= 1e-6) return true;
+                     return false;
+                 }),
+                 ap.end());
     };
 
     // ---------- object ops ----------
@@ -440,7 +633,12 @@ static void run_apply(OutputMode mode, const ApplyArgs& a)
         const HandlerEntry* entry = nullptr;
         try {
             entry = &registry.lookup(op);   // may throw ManifestFieldError
+            const std::size_t tracked = state.added_pauses.size();
             entry->fn(state, step);
+            // Stamp the pauses this step added (plate.add-pause) with the
+            // step index, for the post-loop re-check's error report.
+            for (std::size_t i = tracked; i < state.added_pauses.size(); ++i)
+                state.added_pauses[i].step_index = static_cast<int>(step_index);
         } catch (const ConfigBatchError& cbe) {
             const auto& d = cbe.dispatched();
             json data;
@@ -462,6 +660,37 @@ static void run_apply(OutputMode mode, const ApplyArgs& a)
             msg << "step " << step_index << " (op '" << op << "'): " << d.message;
             emit_error(mode, d.code, msg.str(), data);
             std::exit(d.exit_code);
+        }
+    }
+
+    // Stage 5b: re-check the pauses this manifest added against the final
+    // state (on --dry-run too). A failure is reported as a failure of the
+    // add step; nothing is written.
+    try {
+        recheck_added_pauses(state);
+    } catch (const AddedPauseRecheckError& e) {
+        auto d = exception_dispatch::dispatch(e);
+        json data;
+        data["step"] = e.step_index();
+        data["op"]   = e.op();
+        std::ostringstream msg;
+        msg << "step " << e.step_index() << " (op '" << e.op() << "'): " << d.message;
+        emit_error(mode, d.code, msg.str(), data);
+        std::exit(d.exit_code);
+    } catch (const std::exception& e) {
+        auto d = exception_dispatch::dispatch(e);
+        emit_error(mode, d.code, d.message);
+        std::exit(d.exit_code);
+    }
+
+    // Stage 5c: the custom G-code pre-store check save_project runs, here
+    // too so --dry-run fails exactly as the real run would (save_project
+    // keeps its own call).
+    {
+        IoResult cr = check_custom_gcode_keys(state);
+        if (!cr.ok) {
+            emit_error(mode, cr.error_code, cr.error_message);
+            std::exit(cr.exit_code);
         }
     }
 

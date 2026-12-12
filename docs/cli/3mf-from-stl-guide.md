@@ -26,7 +26,8 @@ sections before it explain what it does and why.
 * **Version.** `bambu-cli --version` must print `bambu-cli 0.2.0` or later.
   `0.1.0` predates fixes this guide relies on: parts are placed wrongly,
   `--json` output can be broken by a log line, and non-ASCII arguments fail
-  on Windows. Ask the owner to update it.
+  on Windows. Pauses (see [Pauses](#pauses-magnets-nuts-inserts)) need
+  `0.3.0`. Ask the owner to update it.
 * **Discovering it.** Every subcommand has `--help`. The groups are
   `project`, `plate`, `object`, `config` and `inspect`. Every command,
   option, output shape, exit code and manifest field is listed in
@@ -139,7 +140,7 @@ on its own plate):
 
 The ops:
 * `plate.`: `add`, `remove`, `rename`, `center`, `drop-to-bed`, `arrange`,
-  `auto-orient`.
+  `auto-orient`, `add-pause`, `remove-pause`.
 * `object.`: `add`, `remove`, `set-filament`, `auto-orient`,
   `split-to-parts`, `merge-parts`.
 * `config.`: `set`, `unset`.
@@ -244,6 +245,58 @@ Other placement notes:
 * Don't invent print settings. The owner decides them; record each decision
   in the project's notes.
 
+## Pauses (magnets, nuts, inserts)
+
+A pause stops the printer between two layers so someone can drop a magnet
+or a nut into a pocket, as "Add Pause" on Bambu Studio's layer slider does.
+Pauses belong to a plate.
+
+* **Pick the layer after the pocket.** `--layer N` pauses **before** layer
+  N. The pocket is complete once the layer whose top is level with the
+  pocket's ceiling (where the material closing it starts) is printed. If
+  that is layer 12, pause before layer 13:
+
+  ```
+  bambu-cli plate add-pause <out>.3mf --plate Lid --layer 13
+  ```
+
+  In a manifest: `{"op": "plate.add-pause", "plate": "Lid", "layers": [13]}`.
+  Several at once: `--layer 13,40` or `"layers": [13, 40]`.
+* **Layer numbers from heights.** Layer N's top is
+  `initial_layer_print_height + (N - 1) × layer_height`. With 0.2 mm
+  layers (first layer 0.2 mm too), a pocket whose ceiling is 2.6 mm above
+  the bed is complete after layer 13, so pass `--layer 14`.
+  Read both keys from the template rather than assuming 0.2.
+* **Where it goes in the manifest.** After the plate's parts, their
+  per-part settings and the project-wide `config.set`. Pauses are fixed
+  heights, so anything that changes heights afterwards can move them.
+  `apply` re-checks the pauses it added after the last step, and fails
+  (exit 7, naming the add step) if a later step made one useless.
+* **When `--layer` is refused** (exit 7, "use --z"): a part with its own
+  layer height, a variable layer height, a raft or precise Z height make
+  the layer arithmetic unreliable. Slice in Bambu Studio, read the height
+  of the layer's top in the preview, and pass that with `--z` (`"z":
+  [2.6]` in a manifest).
+* **Check them.** `bambu-cli --json plate list-pauses <out>.3mf` lists each
+  plate's pauses with `layer`, `z` and `status`. Expect `"status": "ok"`.
+  Run it again after any later edit to the file (settings, scaling,
+  orientation, removing parts); those don't re-check pauses. `inspect`
+  reports the total as `data.pause_count`.
+* **`status` describes height only.** It says whether the pause still sits
+  on a layer top below the top of the plate (`above_top`, `first_layer`,
+  `off_grid` and `layer_unknown` are the problems). A plate switched to
+  by-object printing or spiral vase mode, or a project whose
+  `machine_pause_gcode` is empty, still lists `ok`, yet the pause will not
+  work. After such edits also check `print_sequence`, `spiral_mode` and
+  `machine_pause_gcode` in `bambu-cli config list <out>.3mf`.
+* **The slider can show other numbers.** Supports, a raft or a wipe tower
+  can make Bambu Studio's layer slider count differently from N. The
+  pause is at the height, and that is what matters.
+* **Other limits.** Plates printed by object or in spiral vase mode can't
+  take pauses (exit 7). An unnamed plate can't be targeted: rename it
+  first. Remove a pause with `plate remove-pause --layer N` (or `--z`, or
+  `--all`).
+
 ## Project metadata (separate calls, after `apply`)
 
 * **Project info:**
@@ -322,9 +375,9 @@ Exit codes:
 | 2 | `file_not_found` | template, manifest or STL missing |
 | 3 | `parse_failure` | manifest is not valid JSON; 3MF unreadable |
 | 4 | `bad_config` | unknown setting key, invalid value, bad or missing cover image |
-| 5 | `duplicate_name` | plate name already used; aux picture name clash |
+| 5 | `duplicate_name` | plate name already used; aux picture name clash; a pause already on that layer |
 | 6 | `unknown_reference` | plate or object name not found |
-| 7 | `invalid_state` | e.g. removing a plate that still has parts |
+| 7 | `invalid_state` | e.g. removing a plate that still has parts; a pause the plate can't take |
 | 8 | `invariant_violation` | the save would have produced a broken file; nothing written |
 | 9 | `placement_failure` | manual `object.add` off the bed; `plate.arrange` can't fit the parts |
 

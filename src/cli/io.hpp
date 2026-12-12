@@ -27,6 +27,14 @@ IoResult load_project(const std::string& path, ProjectState& state);
 // On rename failure: returns exit_code 7 (invalid_state).
 IoResult save_project(const ProjectState& state, const std::string& out_path);
 
+// The custom G-code pre-store check save_project runs first: a project
+// whose per-plate map holds a PausePrint (Template) item while the project
+// config lacks machine_pause_gcode (template_custom_gcode) would crash the
+// exporter. Returns ok, or exit 7 (invalid_state) with a message naming
+// the plate (or orphan map key) and how to fix it. Touches no file;
+// `project apply --dry-run` calls it so a dry run fails as a real one would.
+IoResult check_custom_gcode_keys(const ProjectState& state);
+
 // Atomic copy of <src> to <dst>. dst.tmp.3mf created, flushed to disk,
 // renamed. Used by `project init` for the initial clone.
 IoResult atomic_copy(const std::string& src, const std::string& dst);

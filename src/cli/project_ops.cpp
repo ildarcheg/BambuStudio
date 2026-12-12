@@ -14,6 +14,9 @@
 #include "libslic3r/ModelArrange.hpp"
 
 #include <algorithm>
+#include <cmath>
+#include <iomanip>
+#include <locale>
 #include <memory>
 #include <set>
 #include <sstream>
@@ -50,6 +53,10 @@ OpResult add_plate(ProjectState& state, const std::string& name) {
     // objects_and_instances + obj_inst_map start empty (new plate is empty).
     // config inherits defaults at save time.
     state.plate_data.push_back(plate);
+    // A new plate starts with no custom G-code: drop any orphan entry
+    // left at its index in Model::plates_custom_gcodes (keyed by plate
+    // index, e.g. from a file whose map outlived a removed plate).
+    state.model.plates_custom_gcodes.erase(plate->plate_index);
     r.ok = true;
     return r;
 }
@@ -75,6 +82,12 @@ OpResult remove_plate(ProjectState& state, const std::string& name) {
         throw InvalidStateError("plate '" + name + "' is not empty (" +
                                 std::to_string(pd->objects_and_instances.size()) +
                                 " instance(s)); remove objects first");
+    // Forget project apply's tracked pauses on this plate before freeing
+    // it: a plate added later can reuse the address (AddedPause).
+    auto& ap = state.added_pauses;
+    ap.erase(std::remove_if(ap.begin(), ap.end(),
+                            [pd](const AddedPause& a) { return a.plate == pd; }),
+             ap.end());
     delete pd;
     state.plate_data.erase(state.plate_data.begin() + idx);
     // Re-assign plate_index values to ensure contiguous 0-based sequence.
@@ -84,6 +97,23 @@ OpResult remove_plate(ProjectState& state, const std::string& name) {
     for (int i = 0; i < static_cast<int>(state.plate_data.size()); ++i) {
         if (state.plate_data[static_cast<size_t>(i)])
             state.plate_data[static_cast<size_t>(i)]->plate_index = i;
+    }
+    // Model::plates_custom_gcodes (pauses, color changes, ...) is keyed by
+    // the same 0-based plate index, so re-key it alongside: drop the
+    // removed plate's entry, shift every higher key down by one, and drop
+    // any key that no plate owns (the exporter writes every key and the
+    // importer reads them back unchecked). The GUI's delete_plate does not
+    // re-key; the CLI diverges on purpose.
+    {
+        const int count = static_cast<int>(state.plate_data.size());
+        std::map<int, Slic3r::CustomGCode::Info> rekeyed;
+        for (auto& kv : state.model.plates_custom_gcodes) {
+            if (kv.first == idx) continue;
+            const int k = kv.first > idx ? kv.first - 1 : kv.first;
+            if (k < 0 || k >= count) continue;
+            rekeyed.emplace(k, std::move(kv.second));
+        }
+        state.model.plates_custom_gcodes = std::move(rekeyed);
     }
     r.ok = true;
     return r;
@@ -748,6 +778,54 @@ static void remove_from_different_settings_to_system(Slic3r::DynamicPrintConfig&
     }
 }
 
+CustomGCodeHolder first_custom_gcode_holder(const ProjectState& state,
+                                            Slic3r::CustomGCode::Type type) {
+    CustomGCodeHolder h;
+    const bool pause = type == Slic3r::CustomGCode::PausePrint;
+    for (const auto& kv : state.model.plates_custom_gcodes) {
+        bool has = false;
+        for (const auto& item : kv.second.gcodes)
+            if (item.type == type) { has = true; break; }
+        if (!has) continue;
+        h.found = true;
+        const int key = kv.first;
+        const Slic3r::PlateData* pd =
+            key >= 0 && key < static_cast<int>(state.plate_data.size())
+                ? state.plate_data[static_cast<size_t>(key)] : nullptr;
+        if (!pd) {
+            // The exporter writes every key, so an orphan still needs the
+            // config key; any plate removal drops orphan keys (remove_plate).
+            h.where = "custom G-code map key " + std::to_string(key) + " (no such plate)";
+            h.remove_hint = "drop the orphan entry by removing any plate "
+                            "(`plate add <in.3mf> --name tmp`, then "
+                            "`plate remove <in.3mf> --name tmp`)";
+        } else {
+            h.where = "plate " + std::to_string(key + 1);
+            if (!pd->plate_name.empty()) h.where += " ('" + pd->plate_name + "')";
+            if (!pause)
+                h.remove_hint = "remove the template items in Bambu Studio";
+            else if (pd->plate_name.empty())
+                h.remove_hint = "remove the pauses in Bambu Studio (the plate has no name)";
+            else
+                h.remove_hint = "remove the pauses (`plate remove-pause <in.3mf> --plate \"" +
+                                pd->plate_name + "\" --all`)";
+        }
+        return h;
+    }
+    return h;
+}
+
+// The project-level key a custom G-code item type needs at save time
+// (the exporter reads it unguarded, see check_custom_gcode_keys in
+// io.cpp), or nullptr when the type needs none.
+static const char* required_key_for(Slic3r::CustomGCode::Type type) {
+    switch (type) {
+    case Slic3r::CustomGCode::PausePrint: return "machine_pause_gcode";
+    case Slic3r::CustomGCode::Template:   return "template_custom_gcode";
+    default:                              return nullptr;
+    }
+}
+
 OpResult config_set(ProjectState& state,
                     const std::string& object_name,
                     const std::string& key,
@@ -768,6 +846,26 @@ OpResult config_set(ProjectState& state,
         Slic3r::ForwardCompatibilitySubstitutionRule::Disable };
 
     if (object_name.empty()) {
+        // A pause needs a non-empty pause G-code to do anything at slice
+        // time. Refuse emptying it while the project holds a PausePrint.
+        // Deserialize into a probe first so a malformed value is still
+        // bad_config and project_config is untouched on refusal.
+        if (key == "machine_pause_gcode") {
+            const CustomGCodeHolder holder = first_custom_gcode_holder(
+                state, Slic3r::CustomGCode::PausePrint);
+            if (holder.found) {
+                Slic3r::DynamicPrintConfig probe;
+                try {
+                    probe.set_deserialize(key, value, subst_ctx);
+                } catch (const std::exception& ex) {
+                    throw BadConfigError("invalid value for '" + key + "': " + ex.what());
+                }
+                if (probe.opt_string(key).empty())
+                    throw InvalidStateError(
+                        "cannot set '" + key + "' to empty: " + holder.where +
+                        " has pause items; first " + holder.remove_hint);
+            }
+        }
         // Project-level: target is state.project_config (DynamicPrintConfig directly).
         try {
             state.project_config.set_deserialize(key, value, subst_ctx);
@@ -818,6 +916,20 @@ OpResult config_unset(ProjectState& state,
     if (object_name.empty()) {
         if (!state.project_config.has(key))
             throw std::out_of_range("key '" + key + "' not set on target");
+        // The exporter dereferences machine_pause_gcode /
+        // template_custom_gcode unguarded for every PausePrint / Template
+        // item; save_project would refuse the result. Refuse here instead,
+        // so the failure names the step that caused it.
+        for (auto type : {Slic3r::CustomGCode::PausePrint,
+                          Slic3r::CustomGCode::Template}) {
+            if (key != required_key_for(type)) continue;
+            const CustomGCodeHolder holder = first_custom_gcode_holder(state, type);
+            if (holder.found)
+                throw InvalidStateError(
+                    "cannot unset '" + key + "': " + holder.where + " has " +
+                    (type == Slic3r::CustomGCode::PausePrint ? "pause" : "template") +
+                    " items; first " + holder.remove_hint);
+        }
         state.project_config.erase(key);
         // Remove from different_settings_to_system tracking so BS no longer
         // treats this key as a user override.
@@ -1154,6 +1266,584 @@ collect_plate_instances(const ProjectState& state,
         return out;
     }
     throw std::out_of_range("plate '" + plate_name + "' not found");
+}
+
+// ---------------------------------------------------------------------------
+// Plate pauses (plan 2026-12-11-plate-pause-at-layer)
+// ---------------------------------------------------------------------------
+
+namespace {
+
+namespace CG = Slic3r::CustomGCode;
+
+// Tolerances (plan sections 3-6).
+constexpr double kOnGridTol    = 1e-4;    // --z within this of Z(N) is on-grid
+constexpr double kZMatchTol    = 0.0011;  // GUI lower_bound(z - 0.0011); --z match
+constexpr double kWindowEps    = 1e-9;    // tie-to-upper slack of the grid window
+constexpr double kOverrideTol  = 1e-6;    // object layer_height vs project
+
+double round_1e6(double z) { return std::round(z * 1e6) / 1e6; }
+
+std::string fmt_z(double z) { return format_z(z); }
+
+bool opt_bool(const Slic3r::ConfigOption* o) { return o && o->getBool(); }
+int  opt_int (const Slic3r::ConfigOption* o) { return o ? o->getInt() : 0; }
+
+// Everything the pause checks need about one plate. Built without
+// throwing; the checks below decide what to refuse.
+struct PauseCtx {
+    int         plate_idx = -1;
+    std::string plate_name;
+    std::vector<std::pair<int,int>> instances;   // every plate instance
+
+    bool by_object        = false;   // effective print_sequence == ByObject
+    bool spiral           = false;   // effective spiral_mode
+    bool has_pause_gcode  = false;   // machine_pause_gcode present
+    bool pause_gcode_empty = true;
+    bool has_printable    = false;   // any printable instance
+
+    double h     = 0.0;   // project layer_height
+    double first = 0.0;   // initial_layer_print_height, or h when <= 0
+    double H     = 0.0;   // top of the printable instances (from z = 0)
+    double h_max = 0.0;   // largest layer height in play
+    int    top   = 1;     // grid mode: last layer that exists
+
+    std::string grid_blocker;   // empty -> grid mode
+    bool grid() const { return grid_blocker.empty(); }
+
+    double Z(long long n) const { return first + static_cast<double>(n - 1) * h; }
+};
+
+PauseCtx make_pause_ctx(const ProjectState& state, int plate_idx) {
+    PauseCtx c;
+    c.plate_idx = plate_idx;
+    const Slic3r::PlateData* pd = state.plate_data[static_cast<size_t>(plate_idx)];
+    c.plate_name = pd ? pd->plate_name : std::string();
+    if (pd)
+        for (const auto& p : pd->objects_and_instances)
+            c.instances.emplace_back(p.first, p.second);
+    const Slic3r::DynamicPrintConfig& pc = state.project_config;
+
+    // Effective print_sequence / spiral_mode, as PartPlate::get_real_print_seq
+    // and PartPlate::get_spiral_vase_mode read them: a plate value overrides
+    // the project's (print_sequence ByDefault means "use the project's").
+    int seq = pc.has("print_sequence") ? opt_int(pc.option("print_sequence"))
+                                       : static_cast<int>(Slic3r::PrintSequence::ByLayer);
+    if (pd && pd->config.has("print_sequence")) {
+        const int plate_seq = opt_int(pd->config.option("print_sequence"));
+        if (plate_seq != static_cast<int>(Slic3r::PrintSequence::ByDefault))
+            seq = plate_seq;
+    }
+    c.by_object = (seq == static_cast<int>(Slic3r::PrintSequence::ByObject));
+    if (pd && pd->config.has("spiral_mode"))
+        c.spiral = opt_bool(pd->config.option("spiral_mode"));
+    else
+        c.spiral = opt_bool(pc.option("spiral_mode"));
+
+    c.has_pause_gcode = pc.has("machine_pause_gcode");
+    c.pause_gcode_empty = !c.has_pause_gcode || pc.opt_string("machine_pause_gcode").empty();
+
+    // Layer grid.
+    const Slic3r::ConfigOption* lh = pc.option("layer_height");
+    c.h = lh ? lh->getFloat() : 0.0;
+    const Slic3r::ConfigOption* flh = pc.option("initial_layer_print_height");
+    c.first = flh ? flh->getFloat() : 0.0;
+    if (!(c.first > 0.0)) c.first = c.h;
+    c.h_max = std::max(0.0, c.h);
+
+    std::string blocker;
+    auto block = [&](const std::string& why) { if (blocker.empty()) blocker = why; };
+    if (!(c.h > 0.0) || !std::isfinite(c.h))
+        block("project layer_height is missing or not positive");
+    if (Slic3r::multi_nozzle_diameter_mode_enabled(pc))
+        block("multi_nozzle_diameter_mode is on");
+    if (opt_bool(pc.option("precise_z_height")))
+        block("precise_z_height is on");
+    if (opt_int(pc.option("raft_layers")) > 0)
+        block("raft_layers > 0");
+
+    // Objects on the plate (deduplicated) and the plate height.
+    std::set<int> seen;
+    bool   any_bbox = false;
+    double H = 0.0;
+    for (const auto& [oi, ii] : c.instances) {
+        if (oi < 0 || oi >= static_cast<int>(state.model.objects.size())) continue;
+        const Slic3r::ModelObject* obj = state.model.objects[static_cast<size_t>(oi)];
+        if (!obj) continue;
+        if (seen.insert(oi).second) {
+            const std::string who = "object '" + obj->name + "' ";
+            if (opt_bool(obj->config.option("precise_z_height")))
+                block(who + "has precise_z_height on");
+            if (opt_int(obj->config.option("raft_layers")) > 0)
+                block(who + "has raft_layers > 0");
+            if (const auto* o = obj->config.option("layer_height")) {
+                const double oh = o->getFloat();
+                c.h_max = std::max(c.h_max, oh);
+                if (std::abs(oh - c.h) > kOverrideTol)
+                    block(who + "overrides layer_height");
+            }
+            if (!obj->layer_height_profile.empty()) {
+                block(who + "has a variable layer height profile");
+                const auto prof = obj->layer_height_profile.get();
+                for (size_t k = 1; k < prof.size(); k += 2)
+                    c.h_max = std::max(c.h_max, static_cast<double>(prof[k]));
+            }
+            for (const auto& range : obj->layer_config_ranges) {
+                if (const auto* o = range.second.option("layer_height")) {
+                    block(who + "has a height range that sets layer_height");
+                    c.h_max = std::max(c.h_max, o->getFloat());
+                }
+            }
+        }
+        if (ii < 0 || ii >= static_cast<int>(obj->instances.size())) continue;
+        const Slic3r::ModelInstance* inst = obj->instances[static_cast<size_t>(ii)];
+        if (!inst || !inst->printable || !obj->printable) continue;
+        c.has_printable = true;
+        const Slic3r::BoundingBoxf3 bb = obj->instance_bounding_box(static_cast<size_t>(ii), false);
+        if (!bb.defined) continue;
+        H = any_bbox ? std::max(H, std::max(0.0, bb.max.z())) : std::max(0.0, bb.max.z());
+        any_bbox = true;
+    }
+    c.H = H;
+    c.grid_blocker = blocker;
+
+    // Top layer (Slicing.cpp generate_object_layers): layer 1 always
+    // exists; layer k >= 2 exists iff first + (k - 1.5) * h < H.
+    if (c.grid()) {
+        auto exists = [&](long long k) {
+            return c.first + (static_cast<double>(k) - 1.5) * c.h < c.H;
+        };
+        const double est = std::floor((c.H - c.first) / c.h + 1.5);
+        long long k = est < 1.0 ? 1 : (est > 1e9 ? 1000000000LL : static_cast<long long>(est));
+        while (k >= 2 && !exists(k)) --k;
+        while (k < 1000000000LL && exists(k + 1)) ++k;
+        c.top = static_cast<int>(std::max<long long>(1, k));
+    }
+    return c;
+}
+
+// Exact grid layer of <z>: N with |z - Z(N)| <= 1e-4, or 0 when off the
+// grid (or not in grid mode).
+int on_grid_layer(const PauseCtx& c, double z) {
+    if (!c.grid() || !std::isfinite(z)) return 0;
+    const double n = (z - c.first) / c.h + 1.0;
+    if (!(n > 0.5) || n > 1e9) return 0;
+    const long long N = std::llround(n);
+    if (N < 1) return 0;
+    return std::abs(z - c.Z(N)) <= kOnGridTol ? static_cast<int>(N) : 0;
+}
+
+// Grid window test: is <ze> inside the slicer window of the layer whose top
+// is <Zn>? Ties go to the upper layer (ToolOrdering assign_custom_gcodes).
+bool in_grid_window(const PauseCtx& c, double ze, double Zn) {
+    const double d = ze - Zn;
+    return -c.h / 2.0 - kWindowEps <= d && d < c.h / 2.0;
+}
+
+// The grid layer whose window holds <z> (grid mode), or 0 when below layer 1.
+long long window_layer(const PauseCtx& c, double z) {
+    const double x = (z - c.first + c.h / 2.0 + kWindowEps) / c.h;
+    if (!(x >= 0.0)) return 0;
+    if (x > 1e9) return 1000000000LL;
+    long long N = static_cast<long long>(std::floor(x)) + 1;
+    // Settle floating error at the window edges.
+    while (N > 1 && !in_grid_window(c, z, c.Z(N)) && z - c.Z(N) < 0) --N;
+    while (!in_grid_window(c, z, c.Z(N)) && z - c.Z(N) >= c.h / 2.0) ++N;
+    return N;
+}
+
+std::string plate_label(const PauseCtx& c) { return "plate '" + c.plate_name + "'"; }
+
+// Step 3: state guards (exit 7).
+void check_pause_state(const PauseCtx& c) {
+    if (c.by_object)
+        throw InvalidStateError(plate_label(c) +
+            " prints by object; pauses need print_sequence 'by layer'");
+    if (c.spiral)
+        throw InvalidStateError(plate_label(c) +
+            " uses spiral vase mode; pauses are not supported there");
+    if (!c.has_pause_gcode)
+        throw InvalidStateError("machine_pause_gcode missing from the project config");
+    if (c.pause_gcode_empty)
+        throw InvalidStateError("machine_pause_gcode is empty; a pause would do nothing");
+    if (!c.has_printable)
+        throw InvalidStateError(plate_label(c) + " has no printable instance");
+}
+
+// Step 5: top layer (exit 7). <layer> is the grid layer (grid mode).
+void check_pause_top(const PauseCtx& c, int layer, double z) {
+    if (c.grid()) {
+        // The slicer drops items above top_print_z + EPSILON (1e-4,
+        // ToolOrdering assign_custom_gcodes).
+        if (layer > c.top || z > c.Z(c.top) + kOnGridTol)
+            throw InvalidStateError(
+                "layer " + std::to_string(layer) + " (z " + fmt_z(z) +
+                ") is above the top layer " + std::to_string(c.top) + " (z " +
+                fmt_z(c.Z(c.top)) + ") of " + plate_label(c) + " (height " +
+                fmt_z(c.H) + " mm)");
+    } else if (z > c.H + c.h_max / 2.0) {
+        throw InvalidStateError(
+            "z " + fmt_z(z) + " is above the top of " + plate_label(c) +
+            " (height " + fmt_z(c.H) + " mm)");
+    }
+}
+
+// "nearest layer tops" hint for an off-grid z.
+std::string nearest_tops(const PauseCtx& c, double z) {
+    const double n = (z - c.first) / c.h + 1.0;
+    long long lo = static_cast<long long>(std::floor(n));
+    if (lo < 2) lo = 2;
+    if (lo > 1000000000LL) lo = 1000000000LL;
+    long long hi = lo + 1;
+    if (z < c.Z(lo)) hi = lo;   // below layer 2: only one candidate
+    std::ostringstream s;
+    s << fmt_z(c.Z(lo)) << " (layer " << lo << ")";
+    if (hi != lo) s << ", " << fmt_z(c.Z(hi)) << " (layer " << hi << ")";
+    return s.str();
+}
+
+bool finite_positive(double z) { return std::isfinite(z) && z > 0.0; }
+
+// Non-grid mode: z at or below the first print layer top. The slicer applies
+// such an item to layer 1 (ToolOrdering assign_custom_gcodes), i.e. a pause
+// before the first layer. The first layer top is `first` in every non-grid
+// case (initial_layer_print_height, or h when <= 0).
+bool at_or_below_first_layer(const PauseCtx& c, double z) {
+    return z <= c.first + kOnGridTol;
+}
+
+int plate_index_or_throw(const ProjectState& state, const std::string& name) {
+    const int idx = find_plate_by_name(state, name);
+    if (idx < 0)
+        throw std::out_of_range("plate '" + name + "' not found");
+    return idx;
+}
+
+PausePoint point_of(const PauseCtx& c, double z) {
+    return {on_grid_layer(c, z), z, c.grid()};
+}
+
+const char* item_type_name(CG::Type t) {
+    switch (t) {
+    case CG::PausePrint:  return "pause";
+    case CG::Custom:      return "custom";
+    case CG::Template:    return "template";
+    case CG::ColorChange: return "color_change";
+    case CG::ToolChange:  return "tool_change";
+    default:              return "unknown";
+    }
+}
+
+} // namespace
+
+std::string format_z(double z) {
+    double r = std::round(z * 1e6) / 1e6;
+    if (!std::isfinite(r)) r = z;
+    if (r == 0.0) r = 0.0;   // no "-0"
+    std::ostringstream os;
+    os.imbue(std::locale::classic());
+    if (!std::isfinite(r)) { os << r; return os.str(); }
+    os << std::fixed << std::setprecision(6) << r;
+    std::string s = os.str();
+    if (s.find('.') != std::string::npos) {
+        while (!s.empty() && s.back() == '0') s.pop_back();
+        if (!s.empty() && s.back() == '.') s.pop_back();
+    }
+    return s;
+}
+
+std::string plate_grid_blocker(const ProjectState& state, int plate_index) {
+    if (plate_index < 0 || plate_index >= static_cast<int>(state.plate_data.size()) ||
+        !state.plate_data[static_cast<size_t>(plate_index)])
+        throw std::out_of_range("plate index " + std::to_string(plate_index + 1) +
+                                " not found");
+    return make_pause_ctx(state, plate_index).grid_blocker;
+}
+
+void check_pause_z(const ProjectState& state, int plate_index, double z) {
+    if (plate_index < 0 || plate_index >= static_cast<int>(state.plate_data.size()) ||
+        !state.plate_data[static_cast<size_t>(plate_index)])
+        throw std::out_of_range("plate index " + std::to_string(plate_index + 1) +
+                                " not found");
+    const PauseCtx c = make_pause_ctx(state, plate_index);
+    check_pause_state(c);
+    int layer = 0;
+    if (c.grid()) {
+        layer = on_grid_layer(c, z);
+        if (layer < 2)
+            throw InvalidStateError(
+                "pause at z " + fmt_z(z) + " on " + plate_label(c) +
+                " is no longer on a layer top (layer >= 2)");
+    } else if (at_or_below_first_layer(c, z)) {
+        throw InvalidStateError(
+            "pause at z " + fmt_z(z) + " on " + plate_label(c) +
+            " is at or below the first layer top (" + fmt_z(c.first) + ")");
+    }
+    check_pause_top(c, layer, z);
+}
+
+std::vector<PausePoint> add_pauses(ProjectState& state,
+                                   const std::string& plate_name,
+                                   const std::vector<int>& layers,
+                                   const std::vector<double>& zs) {
+    // 1. Usage that needs no project state.
+    if (plate_name.empty())
+        throw std::invalid_argument("--plate must be non-empty");
+    if (layers.empty() && zs.empty())
+        throw std::invalid_argument("give at least one --layer or --z");
+    for (int n : layers)
+        if (n < 2)
+            throw std::invalid_argument(
+                "layer " + std::to_string(n) +
+                " is invalid: a pause fires before layer N, N >= 2");
+    {
+        std::set<int> seen;
+        for (int n : layers)
+            if (!seen.insert(n).second)
+                throw std::invalid_argument("layer " + std::to_string(n) +
+                                            " requested twice");
+    }
+    for (double z : zs)
+        if (!finite_positive(z))
+            throw std::invalid_argument("z must be a finite number > 0");
+
+    // 2. Plate lookup.
+    const int idx = plate_index_or_throw(state, plate_name);
+    const PauseCtx c = make_pause_ctx(state, idx);
+
+    // 1'. Usage that needs the plate's grid.
+    struct Target { int layer; double z; std::string what; };
+    std::vector<Target> targets;
+    if (c.grid()) {
+        for (int n : layers)
+            targets.push_back({n, round_1e6(c.Z(n)), "layer " + std::to_string(n)});
+        for (double z : zs)
+            if (on_grid_layer(c, z) == 0)
+                throw std::invalid_argument(
+                    "z " + fmt_z(z) + " is not a layer top of " + plate_label(c) +
+                    "; nearest: " + nearest_tops(c, z));
+        for (double z : zs) {
+            const int n = on_grid_layer(c, z);
+            if (n == 1)
+                throw std::invalid_argument(
+                    "z " + fmt_z(z) + " is the layer-1 top; a pause needs layer >= 2");
+            targets.push_back({n, round_1e6(c.Z(n)), "z " + fmt_z(z)});
+        }
+    } else {
+        // --layer targets have no z here; step 4 refuses them.
+        for (double z : zs)
+            if (at_or_below_first_layer(c, z))
+                throw std::invalid_argument(
+                    "z " + fmt_z(z) + " is at or below the layer-1 top (" +
+                    fmt_z(c.first) + "); a pause needs layer >= 2");
+        for (double z : zs)
+            targets.push_back({0, round_1e6(z), "z " + fmt_z(z)});
+    }
+    // Repeat: two requested items in one conflict window.
+    for (size_t i = 0; i < targets.size(); ++i)
+        for (size_t j = i + 1; j < targets.size(); ++j) {
+            const bool same = c.grid()
+                ? targets[i].layer == targets[j].layer
+                : std::abs(targets[i].z - targets[j].z) <= kZMatchTol;
+            if (same)
+                throw std::invalid_argument(
+                    targets[i].what + " and " + targets[j].what +
+                    " fall on the same layer");
+        }
+
+    // 3. State guards.
+    check_pause_state(c);
+
+    // 4. Grid guards (--layer only).
+    if (!layers.empty() && !c.grid())
+        throw InvalidStateError("cannot map --layer to a height on " + plate_label(c) +
+                                ": " + c.grid_blocker + "; use --z");
+
+    // 5. Top layer.
+    for (const Target& t : targets)
+        check_pause_top(c, t.layer, t.z);
+
+    // 6. Conflicts with existing items.
+    auto& map = state.model.plates_custom_gcodes;
+    auto it = map.find(idx);
+    if (it != map.end()) {
+        for (const Target& t : targets)
+            for (const CG::Item& e : it->second.gcodes) {
+                const bool hit = c.grid() ? in_grid_window(c, e.print_z, t.z)
+                                          : std::abs(e.print_z - t.z) <= kZMatchTol;
+                if (!hit) continue;
+                if (e.type == CG::PausePrint)
+                    throw DuplicateNameError(
+                        plate_label(c) + " already has a pause at z " +
+                        fmt_z(e.print_z) + " (" + t.what + ")");
+                throw InvalidStateError(
+                    plate_label(c) + " already has a " + item_type_name(e.type) +
+                    " item at z " + fmt_z(e.print_z) + " (" + t.what +
+                    "); one item per layer");
+            }
+    }
+
+    // Write: all checks passed.
+    if (it == map.end()) {
+        CG::Info info;
+        const auto* fd = dynamic_cast<const Slic3r::ConfigOptionVectorBase*>(
+            state.project_config.option("filament_diameter"));
+        info.mode = (fd && fd->size() == 1) ? CG::SingleExtruder : CG::MultiAsSingle;
+        it = map.emplace(idx, std::move(info)).first;
+    }
+    auto& gcodes = it->second.gcodes;
+    std::vector<PausePoint> out;
+    for (const Target& t : targets) {
+        const CG::Item item{t.z, CG::PausePrint, 1, "", ""};
+        gcodes.push_back(item);
+        out.push_back({c.grid() ? t.layer : 0, t.z, c.grid()});
+    }
+    // The importer keeps file order and the slicer's "lowest Z wins" relies
+    // on sorted items: sort the whole vector (stable, so equal-z items keep
+    // their order), not just the insertion point, in case it came unsorted.
+    std::stable_sort(gcodes.begin(), gcodes.end());
+    std::sort(out.begin(), out.end(),
+              [](const PausePoint& a, const PausePoint& b) { return a.z < b.z; });
+    return out;
+}
+
+std::vector<PausePoint> remove_pauses(ProjectState& state,
+                                      const std::string& plate_name,
+                                      const std::vector<int>& layers,
+                                      const std::vector<double>& zs,
+                                      bool all) {
+    // Usage.
+    if (plate_name.empty())
+        throw std::invalid_argument("--plate must be non-empty");
+    if (all && (!layers.empty() || !zs.empty()))
+        throw std::invalid_argument("--all is exclusive with --layer / --z");
+    if (!all && layers.empty() && zs.empty())
+        throw std::invalid_argument("give --layer, --z or --all");
+    for (int n : layers)
+        if (n < 2)
+            throw std::invalid_argument(
+                "layer " + std::to_string(n) + " is invalid: N >= 2");
+    for (double z : zs)
+        if (!finite_positive(z))
+            throw std::invalid_argument("z must be a finite number > 0");
+
+    // Plate lookup.
+    const int idx = plate_index_or_throw(state, plate_name);
+    const PauseCtx c = make_pause_ctx(state, idx);
+
+    if (!layers.empty() && !c.grid())
+        throw InvalidStateError("cannot map --layer to a height on " + plate_label(c) +
+                                ": " + c.grid_blocker + "; use --z");
+
+    auto& map = state.model.plates_custom_gcodes;
+    auto it = map.find(idx);
+    static const std::vector<CG::Item> kNone;
+    const std::vector<CG::Item>& gcodes = it != map.end() ? it->second.gcodes : kNone;
+
+    // Mark every matching PausePrint item; validate every target first.
+    std::vector<bool> hit(gcodes.size(), false);
+    auto mark = [&](auto&& match, const std::string& what) {
+        bool any = false;
+        for (size_t i = 0; i < gcodes.size(); ++i)
+            if (gcodes[i].type == CG::PausePrint && match(gcodes[i].print_z)) {
+                hit[i] = true;
+                any = true;
+            }
+        if (!any)
+            throw std::out_of_range("no pause at " + what + " on " + plate_label(c));
+    };
+    if (all) {
+        for (size_t i = 0; i < gcodes.size(); ++i)
+            hit[i] = gcodes[i].type == CG::PausePrint;
+    } else {
+        for (int n : layers) {
+            const double Zn = c.Z(n);
+            mark([&](double ze) { return in_grid_window(c, ze, Zn); },
+                 "layer " + std::to_string(n));
+        }
+        for (double z : zs)
+            mark([&](double ze) { return std::abs(ze - z) <= kZMatchTol; },
+                 "z " + fmt_z(z));
+    }
+
+    std::vector<PausePoint> out;
+    if (it == map.end()) return out;   // --all on a plate with no entry
+    std::vector<CG::Item> kept;
+    for (size_t i = 0; i < gcodes.size(); ++i) {
+        if (hit[i]) out.push_back(point_of(c, gcodes[i].print_z));
+        else        kept.push_back(gcodes[i]);
+    }
+    if (out.empty()) return out;       // --all with no pauses: no-op
+    if (kept.empty()) map.erase(it);
+    else              it->second.gcodes = std::move(kept);
+    std::sort(out.begin(), out.end(),
+              [](const PausePoint& a, const PausePoint& b) { return a.z < b.z; });
+    return out;
+}
+
+std::vector<ListedPlatePauses> list_pauses(const ProjectState& state,
+                                           const std::string& only_plate) {
+    std::vector<int> indices;
+    if (!only_plate.empty()) {
+        indices.push_back(plate_index_or_throw(state, only_plate));
+    } else {
+        for (int i = 0; i < static_cast<int>(state.plate_data.size()); ++i)
+            if (state.plate_data[static_cast<size_t>(i)]) indices.push_back(i);
+    }
+
+    std::vector<ListedPlatePauses> out;
+    for (int idx : indices) {
+        const PauseCtx c = make_pause_ctx(state, idx);
+        ListedPlatePauses lp;
+        lp.plate = c.plate_name;
+        lp.index = idx + 1;
+        auto it = state.model.plates_custom_gcodes.find(idx);
+        if (it != state.model.plates_custom_gcodes.end()) {
+            std::vector<CG::Item> items = it->second.gcodes;
+            std::stable_sort(items.begin(), items.end());
+            for (const CG::Item& e : items) {
+                ListedPlateItem li;
+                li.type = item_type_name(e.type);
+                li.z    = e.print_z;
+                if (e.type == CG::PausePrint) ++lp.pause_count;
+                // An item the slicer applies to layer 1 fires before layer 1,
+                // i.e. before anything prints; add-pause refuses such a z.
+                // Grid mode: the item sits in layer 1's window (or below
+                // it). Non-grid mode: at or below the first layer's top.
+                if (c.grid()) {
+                    const long long w = window_layer(c, e.print_z);
+                    const bool first_layer = w <= 1;
+                    const int on = on_grid_layer(c, e.print_z);
+                    li.layer = on;
+                    // The slicer drops items above top_print_z + 1e-4.
+                    if (w > c.top || e.print_z > c.Z(c.top) + kOnGridTol)
+                        li.status = "above_top";
+                    else if (first_layer) li.status = "first_layer";
+                    else if (on == 0)     li.status = "off_grid";
+                    else                  li.status = "ok";
+                } else {
+                    const bool first_layer = at_or_below_first_layer(c, e.print_z);
+                    li.status = e.print_z > c.H + c.h_max / 2.0 ? "above_top"
+                              : first_layer                       ? "first_layer"
+                                                                  : "layer_unknown";
+                }
+                lp.items.push_back(std::move(li));
+            }
+        }
+        out.push_back(std::move(lp));
+    }
+    return out;
+}
+
+int project_pause_count(const ProjectState& state) {
+    const int count = static_cast<int>(state.plate_data.size());
+    int n = 0;
+    for (const auto& kv : state.model.plates_custom_gcodes) {
+        if (kv.first < 0 || kv.first >= count) continue;
+        for (const auto& item : kv.second.gcodes)
+            if (item.type == Slic3r::CustomGCode::PausePrint) ++n;
+    }
+    return n;
 }
 
 // Compute (plate_index_1based, total_plates, bed_width, bed_height) for

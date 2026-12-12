@@ -287,4 +287,133 @@ std::string merge_object_parts(ProjectState& state,
                                const std::string& name,
                                const MergePartsParams& p);
 
+// ---- Plate pauses (plan 2026-12-11-plate-pause-at-layer) -------------------
+//
+// Pauses live in Model::plates_custom_gcodes, keyed by the 0-based plate
+// index, as CustomGCode::PausePrint items {print_z, PausePrint, 1, "", ""}.
+//
+// "Grid mode" applies when none of the --layer grid guards fire
+// (multi_nozzle_diameter_mode on; precise_z_height or raft_layers > 0 on the
+// project or any object on the plate; an object layer_height override that
+// differs from the project's; a variable layer_height_profile; a
+// layer_config_ranges entry that sets layer_height; a missing or
+// non-positive project layer_height). In grid mode layer N has its top at
+//   Z(N) = first + (N-1)*h
+// with h = project layer_height and first = initial_layer_print_height
+// (h when <= 0), stored rounded to 1e-6.
+
+// One pause point. layer is the 1-based object layer, 0 when unknown
+// (non-grid mode, or off the grid). z is the stored print_z in mm.
+// grid is true when the point was resolved in grid mode (add_pauses: the
+// add ran in grid mode, whether from --layer or --z).
+struct PausePoint {
+    int    layer = 0;
+    double z     = 0.0;
+    bool   grid  = false;
+};
+
+// Why the plate at 0-based <plate_index> is not in grid mode (the first
+// --layer grid guard that fires, e.g. "raft_layers > 0"), or "" when it is.
+// Throws std::out_of_range for a bad plate_index.
+std::string plate_grid_blocker(const ProjectState& state, int plate_index);
+
+// A z for text output and messages: rounded to 1e-6, fixed notation, no
+// trailing zeros or trailing '.' (100.1375 -> "100.1375", 2.6 -> "2.6",
+// 3.0 -> "3"). Round-trips as --z.
+std::string format_z(double z);
+
+// Where the first per-plate custom G-code item of <type> sits, for error
+// messages. found is false when there is none. A map key that is a plate
+// index reads "plate N ('name')" (1-based N); a key with no plate (the
+// importer reads keys unchecked, the exporter writes them all) reads
+// "custom G-code map key K (no such plate)". remove_hint says how to get
+// rid of the items, e.g. "remove the pauses (`plate remove-pause <in.3mf>
+// --plate \"P\" --all`)".
+struct CustomGCodeHolder {
+    bool        found = false;
+    std::string where;
+    std::string remove_hint;
+};
+CustomGCodeHolder first_custom_gcode_holder(const ProjectState& state,
+                                            Slic3r::CustomGCode::Type type);
+
+// Add PausePrint items to <plate_name>. <layers> are 1-based object layers
+// (the pause fires before layer N); <zs> are print_z values in mm. Either or
+// both may be given (union). All-or-nothing: everything is validated before
+// the map is touched. Check order (plan section 4):
+//   1. usage (std::invalid_argument, exit 1): empty plate name; no targets;
+//      N < 2; repeated N; non-finite or <= 0 z;
+//   2. plate lookup (std::out_of_range, exit 6);
+//   1'. grid-dependent usage (std::invalid_argument, exit 1): off-grid z in
+//      grid mode; z at the layer-1 top (non-grid: at or below it); two
+//      requested items in one window.
+//      These need the plate's objects, so they run after the lookup;
+//   3. state guards (InvalidStateError, exit 7): effective print_sequence
+//      by-object; effective spiral_mode; machine_pause_gcode missing/empty;
+//      no printable instance on the plate;
+//   4. grid guards, --layer only (InvalidStateError, exit 7, "use --z");
+//   5. top layer (InvalidStateError, exit 7);
+//   6. conflicts with existing items: PausePrint -> DuplicateNameError
+//      (exit 5); any other item type -> InvalidStateError (exit 7).
+// A new map entry gets mode SingleExtruder when the project has exactly one
+// filament_diameter, else MultiAsSingle; an existing entry keeps its mode.
+// Returns the added pauses in ascending z.
+std::vector<PausePoint> add_pauses(ProjectState& state,
+                                   const std::string& plate_name,
+                                   const std::vector<int>& layers,
+                                   const std::vector<double>& zs);
+
+// The z-based checks add_pauses runs for one pause at <z> on the plate at
+// 0-based <plate_index>: state guards (print_sequence, spiral_mode,
+// machine_pause_gcode, printable instance), on-grid in grid mode (layer
+// >= 2) or above the first layer top in non-grid mode, and the top layer. No repeat or conflict checks. Every failure,
+// off-grid included, throws InvalidStateError (exit 7): the arguments were
+// valid when the pause was added; the project state changed since.
+// Throws std::out_of_range for a bad plate_index. For project apply's
+// post-loop re-check of the pauses it added.
+void check_pause_z(const ProjectState& state, int plate_index, double z);
+
+// Remove PausePrint items from <plate_name> (plan section 5). Only PausePrint
+// items match; no on-grid / top-layer / sequence / spiral / pause-gcode
+// checks. --z matches stored items with |dz| <= 0.0011; --layer N matches
+// the grid window of Z(N) (InvalidStateError, exit 7, in non-grid mode).
+// Every item in a window is removed. A target matching nothing ->
+// std::out_of_range (exit 6). <all> removes every pause (no pauses: success
+// no-op) and is exclusive with <layers>/<zs> (std::invalid_argument). The
+// plate's map entry is erased when its gcodes become empty. Returns the
+// removed pauses in ascending z.
+std::vector<PausePoint> remove_pauses(ProjectState& state,
+                                      const std::string& plate_name,
+                                      const std::vector<int>& layers,
+                                      const std::vector<double>& zs,
+                                      bool all);
+
+// One per-plate custom G-code item as list-pauses reports it.
+//   type:   "pause" | "custom" | "template" | "color_change" | "tool_change"
+//           | "unknown"
+//   layer:  1-based layer in grid mode when on the grid, else 0 (null)
+//   status: "above_top" > "off_grid" > "layer_unknown" > "ok" (precedence)
+struct ListedPlateItem {
+    std::string type;
+    double      z     = 0.0;
+    int         layer = 0;
+    std::string status;
+};
+
+struct ListedPlatePauses {
+    std::string                  plate;
+    int                          index = 0;         // 1-based
+    int                          pause_count = 0;   // PausePrint items
+    std::vector<ListedPlateItem> items;             // every item, by z
+};
+
+// Per-plate custom G-code items for every plate, or only <only_plate> when
+// non-empty (std::out_of_range, exit 6, when it does not exist). Map keys
+// with no plate are not listed. Read-only.
+std::vector<ListedPlatePauses> list_pauses(const ProjectState& state,
+                                           const std::string& only_plate = {});
+
+// PausePrint items under map keys < plate count (inspect's pause_count).
+int project_pause_count(const ProjectState& state);
+
 } // namespace bambu_cli

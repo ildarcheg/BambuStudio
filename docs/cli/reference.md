@@ -1,8 +1,10 @@
 # bambu-cli command reference
 
 Every command, option, output and exit code of `bambu-cli`, for any project
-that uses it. This page describes `bambu-cli 0.2.0`; each command's
-behaviour was checked against that binary on 2026-12-04.
+that uses it. This page describes `bambu-cli 0.3.0`. The pause commands,
+`inspect`'s `pause_count` and the custom G-code refusals were checked
+against that binary on 2026-12-11; everything else was checked against
+0.2.0 on 2026-12-04 and is unchanged.
 
 For the workflow (templates, building a whole project in one call, checking
 the result, and a ready-made Python module), read
@@ -18,7 +20,8 @@ lookup table behind it.
 - [inspect](#inspect)
 - [project](#project): `init`, `info`, `profile`, `aux`, `apply`
 - [plate](#plate): `add`, `remove`, `rename`, `list`, `center`,
-  `drop-to-bed`, `arrange`, `auto-orient`
+  `drop-to-bed`, `arrange`, `auto-orient`; [pauses](#plate-pauses):
+  `add-pause`, `remove-pause`, `list-pauses`
 - [object](#object): `add`, `list`, `remove`, `set-filament`,
   `split-to-parts`, `merge-parts`, `auto-orient`
 - [config](#config): `set`, `unset`, `list`
@@ -35,7 +38,7 @@ bambu-cli [--json] [--verbose] <group> [<command>] [arguments] [options]
 |---|---|
 | `--json` | Print one JSON object instead of text (see [Output](#output)). |
 | `--verbose` | Print Bambu Studio's internal log (info and above) to stderr, as lines starting `bambu-cli: [`. |
-| `--version` | Print `bambu-cli 0.2.0` and exit 0. |
+| `--version` | Print `bambu-cli 0.3.0` and exit 0. |
 | `-h`, `--help` | Print help and exit 0. Works at every level: `bambu-cli object add --help`. |
 
 `--json` and `--verbose` must come **before** the group. After it they are a
@@ -62,6 +65,21 @@ nothing added to `PATH`.
     three checks pass: every internal reference resolves, every plate keeps
     its thumbnails, and list-valued settings survive a reload.
   - If a check fails, the command exits 8 and the target is unchanged.
+  - Before any of that, a project whose plates hold pause items but whose
+    settings lack `machine_pause_gcode` (or template items without
+    `template_custom_gcode`) is refused with exit 7, with the next step:
+
+    ```
+    machine_pause_gcode missing; plate 1 ('P') has pause items: set it with `config set <in.3mf> --key machine_pause_gcode --value <gcode>`, or remove the pauses (`plate remove-pause <in.3mf> --plate "P" --all`)
+    ```
+
+    For template items the alternative is to remove them in Bambu Studio.
+    Items stored under a plate number the project doesn't have (a file can
+    carry them) are checked too, since Bambu Studio's save code writes them
+    all, and are named `custom G-code map key <k> (no such plate)`; any
+    `plate remove` drops them. This applies to every command that saves,
+    and to `project apply --dry-run`; nothing is written. Without the
+    check, Bambu Studio's own save code would crash on such a project.
   - While it saves, the command briefly creates `<out>.tmp.3mf` and
     `<out>.bak` beside the target. A crash at that moment can leave them
     behind; the next save clears them.
@@ -73,7 +91,8 @@ nothing added to `PATH`.
 - Plates and objects are addressed by name: an exact, case-sensitive match.
 - A plate can have an empty name. Many templates do, because Bambu Studio
   leaves the first plate unnamed. Address it with `--plate ""`, or
-  `"plate": ""` in a manifest.
+  `"plate": ""` in a manifest. The pause commands are the exception: they
+  refuse an empty name (exit 1), so name the plate first.
 - Object names don't have to be unique. Commands that take an object name
   act on **every object with that name**, so copies made with `--count`
   behave as one group. The exceptions are `split-to-parts` and
@@ -135,13 +154,13 @@ Judge success by the exit code. In `--verbose` mode, some log lines say
 | Exit | `code` | Meaning |
 |---|---|---|
 | 0 | `ok` | Success. |
-| 1 | `usage_error` | Bad command line, or a bad manifest: unknown op or field, wrong JSON type, unsupported version. Also a filament slot out of range, an unknown aux folder, or `--cover` given with `--cover-name`. |
+| 1 | `usage_error` | Bad command line, or a bad manifest: unknown op or field, wrong JSON type, unsupported version. Also a filament slot out of range, an unknown aux folder, `--cover` given with `--cover-name`, or a pause layer or height that can't be used (layer below 2, not a layer top, two on one layer). |
 | 2 | `file_not_found` | Input `.3mf`, manifest, STL or aux source file missing. |
 | 3 | `parse_failure` | Input is not a readable `.3mf`, or the manifest is not valid JSON. |
 | 4 | `bad_config` | Unknown setting key or invalid value, a system-managed key, a cover that isn't PNG/JPEG, an invalid aux name, or a field that can't be cleared. |
-| 5 | `duplicate_name` | Plate name already used, or a merge target part name already used. Also an aux file name already used by different content without `--force`. |
-| 6 | `unknown_reference` | Plate, object, part, aux entry or set key not found. |
-| 7 | `invalid_state` | The operation can't apply in the current state: a plate that isn't empty, a mesh that won't split, parts that can't merge, an orientation failure. |
+| 5 | `duplicate_name` | Plate name already used, or a merge target part name already used. Also an aux file name already used by different content without `--force`, or a pause already on that layer. |
+| 6 | `unknown_reference` | Plate, object, part, aux entry or set key not found, or no pause where `remove-pause` looked. |
+| 7 | `invalid_state` | The operation can't apply in the current state: a plate that isn't empty, a mesh that won't split, parts that can't merge, an orientation failure, a pause the plate can't take (see [Plate pauses](#plate-pauses)), or a pause G-code key that pauses still need. |
 | 8 | `invariant_violation` | The saved file failed a post-write check; nothing was replaced. |
 | 9 | `placement_failure` | A manually placed object is off the bed, or `plate arrange` can't fit the objects. |
 
@@ -151,11 +170,13 @@ Judge success by the exit code. In `--verbose` mode, some log lines say
 bambu-cli inspect <in.3mf>
 ```
 
-Counts plates, objects and filament slots.
+Counts plates, objects, filament slots and pauses.
 
-- Text: `plates: 1  objects: 1  filaments: 4`
-- JSON `data`: `{"plate_count": 1, "object_count": 1, "filament_count": 4}`
+- Text: `plates: 1  objects: 1  filaments: 4  pauses: 0`
+- JSON `data`: `{"plate_count": 1, "object_count": 1, "filament_count": 4, "pause_count": 0}`
 - Each copy made by `--count` is a separate object and is counted.
+- `pause_count` is the number of pauses on all plates together, whatever
+  their status. Use `plate list-pauses` for the per-plate view.
 
 ## project
 
@@ -280,7 +301,12 @@ one save. See [Manifest format](#manifest-format-project-apply).
 - **Default output.** Without `--output` the result overwrites `<in.3mf>`.
   When the input is a template, always pass `--output`.
 - **`--dry-run`** loads the project, runs every step in memory and reports
-  errors exactly as a real run would, but never saves.
+  errors exactly as a real run would, but never saves. That includes the
+  pause G-code check made before saving (see [Conventions](#conventions));
+  the archive checks made after writing need a written file and don't run.
+- **Pause re-check.** After the last step, the pauses the run added are
+  checked again against the final project (see
+  [Manifest format](#manifest-format-project-apply)).
 - Text: `applied <n> ops -> <out>`, or `dry-run: <n> ops`
 - JSON `data`: `{"steps_applied": n, "dry_run": false, "output": "<out>"}`.
   `output` is left out on a dry run.
@@ -314,6 +340,152 @@ bambu-cli plate auto-orient <in.3mf> --plate <name>         [--output <out>]
 
 An empty plate is a no-op for `center`, `drop-to-bed`, `arrange` and
 `auto-orient`.
+
+`plate remove` also moves the later plates' pauses (and any other per-layer
+G-code items) up with their plates, so each keeps its own. Bambu Studio's
+own plate delete does not.
+
+### Plate pauses
+
+```
+bambu-cli plate add-pause    <in.3mf> --plate <name> [--layer N[,N...]] [--z MM[,MM...]] [--output <out>]
+bambu-cli plate remove-pause <in.3mf> --plate <name> ([--layer N[,N...]] [--z MM[,MM...]] | --all) [--output <out>]
+bambu-cli plate list-pauses  <in.3mf> [--plate <name>]
+```
+
+A pause stops the printer between two layers of a plate, as Bambu Studio's
+"Add Pause" on the layer slider does. The printer runs the project's
+`machine_pause_gcode` (`M400 U1` on Bambu printers) at the start of the
+layer. Pauses belong to a plate, not to an object, and are stored as a
+height: the top of the first layer printed after the pause.
+
+**Layers.**
+- `--layer N` is a 1-based layer of the objects on the plate. The pause
+  fires **before** layer N, so layer N is printed after the pause. To pause
+  after layer 12 (to drop in a magnet, say), pass `--layer 13`. N must be 2
+  or more.
+- Layer N's top is `first + (N - 1) × h`, where `h` is the project's
+  `layer_height` and `first` is `initial_layer_print_height` (or `h` if
+  that is 0). With 0.2 mm layers, `--layer 13` is z = 2.6.
+- With supports, a raft or a wipe tower the slider in Bambu Studio can show
+  different numbers from N. The height is what counts.
+
+**`--layer` needs a regular layer grid.** It is refused with exit 7 and a
+message ending `use --z` when any of these holds:
+- the project `layer_height` is missing or not positive;
+- `multi_nozzle_diameter_mode` is on;
+- `precise_z_height` is on, in the project or on any object on the plate;
+- `raft_layers` is above 0, in the project or on any object on the plate;
+- an object on the plate overrides `layer_height` with a different value;
+- an object on the plate has a variable layer height, or a height range
+  that sets `layer_height`.
+
+Then pass `--z` instead, with a layer top read from Bambu Studio's sliced
+preview.
+
+**`--z MM`** is a layer-top height in mm, finite and above 0. The pause
+fires before the layer with that top: with 0.2 mm layers `--z 2.6` is the
+same as `--layer 13`.
+- With a regular grid it must be within 0.0001 mm of some layer's top, and
+  is stored as that exact top. Anything else is exit 1, naming the nearest
+  layer tops: `z 2.65 is not a layer top of plate 'P'; nearest: 2.6 (layer
+  13), 2.8 (layer 14)`. The first layer's top is exit 1 too.
+- Without one, it is stored as given (to 1e-6 mm). It must be above the
+  first layer's top (`initial_layer_print_height`), or it is exit 1.
+- `--layer` and `--z` can be combined; all their pauses are added.
+
+**Lists.** `--layer` and `--z` take comma-separated values with no spaces
+and no empty entries. Anything that isn't a number is exit 1.
+
+#### plate add-pause
+
+Adds the pauses all at once, or none of them. The checks run in this
+order, and the first failure decides the exit code:
+
+| Exit | When |
+|---|---|
+| 1 | Empty `--plate`; neither `--layer` nor `--z`; a layer below 2; the same layer twice; a `--z` that isn't finite or isn't above 0. |
+| 6 | The plate doesn't exist. |
+| 1 | A `--z` off the layer grid or at the first layer's top; two of the requested pauses on the same layer. |
+| 7 | The plate prints by object (`print_sequence`, with the plate's own setting winning over the project's), or uses spiral vase mode; `machine_pause_gcode` is missing or empty; the plate has no printable object. |
+| 7 | `--layer` without a regular layer grid (see above). |
+| 7 | A pause above the plate's top layer, which the slicer would silently skip. With a regular grid that is a layer that doesn't exist for the tallest object; otherwise a height more than half the largest layer height in use above the tallest object. |
+| 5 | A pause already on that layer. |
+| 7 | Another kind of per-layer item (a colour change, custom G-code) already on that layer. Bambu Studio allows one item per layer. |
+
+"On that layer" means within half a layer height of it with a regular grid
+(a tie goes to the upper layer, as in the slicer), otherwise within
+0.0011 mm.
+
+- Text: `pauses added to plate '<name>': layer 13 (z 2.6), layer 20 (z 4) -> <file>`.
+  Without a regular grid each pause shows as `z <height>`.
+- JSON `data`: `{"plate": "P", "pauses": [{"layer": 13, "z": 2.6}, {"layer": 20, "z": 4.0}]}`,
+  sorted by height. `layer` is `null` without a regular grid.
+- A pointed or domed top can lose its last layer in the real slice. Keep
+  pauses a few layers below the top.
+
+#### plate remove-pause
+
+Removes pauses only, never other per-layer items. It makes no grid, top or
+print-sequence checks, so it can remove a pause that `list-pauses` reports
+as `off_grid` or `above_top`.
+
+- `--z MM` removes the pauses within 0.0011 mm of that height.
+- `--layer N` removes every pause within half a layer of layer N's top. It
+  needs a regular layer grid (exit 7 otherwise; use `--z`) and N of 2 or
+  more (exit 1).
+- `--all` removes every pause on the plate. It can't be combined with
+  `--layer` or `--z` (exit 1). On a plate with no pauses it succeeds, says
+  `no pauses on plate '<name>'` and still saves the file.
+- One of `--layer`, `--z` or `--all` is required (exit 1).
+- Exit 6: the plate doesn't exist, or a `--layer` or `--z` value matches no
+  pause. Every value is checked before anything is removed.
+- Text: `pauses removed from plate '<name>': layer 20 (z 4), layer 40 (z 8) -> <file>`
+- JSON `data`: `{"plate": "P", "removed": [{"layer": 20, "z": 4.0}, ...]}`,
+  sorted by height; `removed` is `[]` when `--all` found nothing.
+
+#### plate list-pauses
+
+Lists every per-layer item on every plate, or on one plate with `--plate`
+(exit 6 if it doesn't exist, exit 1 if empty). It doesn't change the file.
+
+- Text: one `<n>  <plate>  pauses: <k>` line per plate, 1-based, then one
+  indented `<type>  z=<z>  layer=<n>  <status>` line per item, lowest first
+  (`layer=` is left out when unknown). Heights in text output, here and in
+  the other pause commands, have up to 6 decimals with trailing zeros
+  dropped (`100.1375`, `4`), so they can be passed back as `--z`.
+- JSON `data`:
+
+  ```
+  {"plate_count": 2, "plates": [
+    {"plate": "P", "index": 1, "pause_count": 1,
+     "items": [{"type": "pause", "z": 2.6, "layer": 13, "status": "ok"}]},
+    {"plate": "Q", "index": 2, "pause_count": 0, "items": []}]}
+  ```
+
+  `plate_count` is the number of plates listed. `pause_count` counts only
+  `pause` items.
+- `type` is `pause`, `custom`, `template`, `color_change`, `tool_change` or
+  `unknown`. Items other than pauses come from Bambu Studio.
+- `layer` is the item's layer when it sits exactly on a layer top of a
+  regular grid, otherwise `null`.
+- `status`, first match wins:
+  - `above_top`: above the plate's top layer; the slicer skips it.
+  - `first_layer`: the slicer would fire it before layer 1, i.e. before
+    anything prints. With a regular grid: within half a layer of the first
+    layer's top, or below it (`layer` is 1 when exactly on that top).
+    Without one: at or below the first layer's top. `add-pause` never
+    makes these.
+  - `off_grid`: regular grid, but not on a layer top.
+  - `layer_unknown`: no regular grid, so the layer can't be worked out.
+  - `ok`: on a layer top, within the plate's height.
+
+**Pauses go stale.** A pause is a fixed height. A later change to the
+layer height, raft, print sequence, spiral mode, or to the objects' size,
+orientation or number can move it to another layer or above the top.
+Standalone commands don't re-check existing pauses: run `list-pauses` after
+such edits. Inside one `project apply` run the pauses it adds are
+re-checked at the end (see [Manifest format](#manifest-format-project-apply)).
 
 ## object
 
@@ -471,6 +643,17 @@ them.
     there.
   - Unsetting a project key deletes it from the project file. That is
     rarely what you want; set the value you want instead.
+- **Pause G-code keys.** While any plate holds a pause, a project-level
+  `unset` of `machine_pause_gcode`, or a `set` of it to an empty value, is
+  exit 7, naming the plate and the next step:
+
+  ```
+  cannot unset 'machine_pause_gcode': plate 1 ('P') has pause items; first remove the pauses (`plate remove-pause <in.3mf> --plate "P" --all`)
+  ```
+
+  The same goes for unsetting `template_custom_gcode` while any plate
+  holds a template item (remove those in Bambu Studio). This also applies to the
+  manifest's `config.set` and `config.unset`, single and batch.
 - **`list`**
   - Text: one `key=value` per line, sorted by key.
     - Lists of numbers are joined with `,` (`cool_plate_temp=35,35,35,35`).
@@ -524,6 +707,8 @@ A UTF-8 JSON file:
 | `plate.drop-to-bed` | `plate` | |
 | `plate.arrange` | `plate` | |
 | `plate.auto-orient` | `plate` | |
+| `plate.add-pause` | `plate`, plus `layers` and/or `z` | |
+| `plate.remove-pause` | `plate`, plus `layers` and/or `z`, **or** `"all": true` | |
 | `object.add` | `plate`, `stl` | `name`, `filament`, `count`, `translate`, `rotate`, `scale` |
 | `object.remove` | `name` | |
 | `object.set-filament` | `name`, `filament` | `part` |
@@ -545,6 +730,38 @@ A UTF-8 JSON file:
 - `scale`: a number (uniform), or an object with any of `x`, `y`, `z`. A
   missing axis is 1.
 - An empty `translate`, `rotate` or `scale` object counts as absent.
+- In the two pause ops:
+  - `plate` must be a non-empty string.
+  - `layers`: a non-empty array of integers from 2 to 2147483647. `13.0`,
+    `"13"` and `true` are rejected.
+  - `z`: a non-empty array of finite numbers.
+  - `all`: a boolean, `remove-pause` only. `"all": true` can't be combined
+    with `layers` or `z`; `"all": false` counts as absent.
+  - Breaking any of these, or giving none of `layers`, `z` and `all`, is
+    exit 1. The values themselves are checked as for the commands.
+
+**Pause re-check:** after the last step, and before saving (on `--dry-run`
+too), every pause that a `plate.add-pause` step of this run added and that
+is still there is checked again against the final project: print sequence,
+spiral mode, `machine_pause_gcode`, a printable object on the plate, on a
+layer top with a regular grid (above the first layer's top without one),
+and not above the top layer. A pause added while the plate had a regular
+grid (by `layers` or by `z`) also fails if the plate has lost it since,
+for instance through a raft or an object's own layer height: the object
+layers have moved under the stored height (`... layer mapping changed
+since the pause was added: raft_layers > 0; re-add it with --z`). That
+catches a later step that made the pause useless, such as removing the
+tall object or switching to by-object printing. A failure is exit 7, reported as a failure of the step
+that added the pause, and nothing is written:
+
+```
+{"status":"error","code":"invalid_state","step":1,"op":"plate.add-pause","message":"step 1 (op 'plate.add-pause'): plate 'P' prints by object; pauses need print_sequence 'by layer' (re-checked after the last step)"}
+```
+
+- Pauses on a plate that a later step removed, and pauses a later
+  `plate.remove-pause` took out, are not re-checked.
+- Pauses already in the input project are never re-checked.
+- When several fail, the earliest add step is reported.
 
 **STL paths:** a relative `stl` path is resolved against the **manifest's
 folder**, not the current directory. An absolute path with forward slashes

@@ -29,6 +29,9 @@ set(BAMBU_CLI_TEST_SOURCES
     e2e/test_object_list.cpp
     e2e/test_project_apply.cpp
     e2e/test_cli_utf8_and_logging.cpp
+    e2e/test_custom_gcode_config.cpp
+    e2e/test_plate_pauses.cpp
+    e2e/test_apply_pauses.cpp
     # Unit tests: link project_ops directly; no subprocess.
     unit/unit_helpers.cpp
     unit/test_project_ops_plates.cpp
@@ -57,6 +60,9 @@ set(BAMBU_CLI_TEST_SOURCES
     unit/test_apply_helpers.cpp
     unit/test_apply_manifest.cpp
     unit/test_project_apply_handlers.cpp
+    unit/test_custom_gcode_plates.cpp
+    unit/test_plate_pauses.cpp
+    unit/test_apply_pauses.cpp
     # Roundtrip tests: in-process load -> mutate -> save -> reload cycles.
     # Ported from OrcaSlicer tests/cli/roundtrip/ as cross-project convergence
     # (2026-05-22).
@@ -71,6 +77,8 @@ set(BAMBU_CLI_TEST_SOURCES
     roundtrip/test_reference_3mf_passthrough.cpp
     roundtrip/test_non_ascii_metadata.cpp
     roundtrip/test_apply_roundtrip.cpp
+    roundtrip/test_custom_gcode_save.cpp
+    roundtrip/test_plate_pauses_save.cpp
 )
 
 # cli_tests links the bambu_cli_core static library (defined in src/cli/

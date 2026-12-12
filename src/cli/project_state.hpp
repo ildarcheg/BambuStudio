@@ -9,6 +9,22 @@
 
 namespace bambu_cli {
 
+// A pause added by a `project apply` plate.add-pause step, kept for the
+// post-loop re-check (recheck_added_pauses, project_apply_internal.hpp).
+// <plate> identifies the plate by pointer, so later plate removals and
+// re-indexing don't confuse it; remove_plate erases a plate's entries
+// before deleting it, so the pointer never dangles or aliases a new plate.
+// <z> is the stored print_z. <step_index> is the 1-based manifest step,
+// stamped by run_apply after the handler returns (0 until then).
+// <added_in_grid> is true when the add ran in grid mode (--layer or --z):
+// the re-check then refuses a plate that has left grid mode since.
+struct AddedPause {
+    Slic3r::PlateData* plate         = nullptr;
+    double             z             = 0.0;
+    int                step_index    = 0;
+    bool               added_in_grid = false;
+};
+
 // Single-flow state container: every command does
 //   load_project(in.3mf) -> mutation -> save_project(out.3mf) -> guard -> rename.
 struct ProjectState {
@@ -16,6 +32,7 @@ struct ProjectState {
     Slic3r::DynamicPrintConfig    project_config;
     Slic3r::PlateDataPtrs         plate_data;   // raw pointers; owned (released in dtor)
     std::string                   source_path;  // path of the loaded .3mf (for thumbnail passthrough)
+    std::vector<AddedPause>       added_pauses; // project apply only; see AddedPause
 
     ProjectState() = default;
     ~ProjectState();

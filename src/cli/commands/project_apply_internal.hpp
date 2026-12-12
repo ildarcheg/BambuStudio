@@ -4,6 +4,7 @@
 // public CLI surface.
 
 #include "../exception_dispatch.hpp"   // MutationExceptionMap
+#include "../exceptions.hpp"           // InvalidStateError
 
 #include <nlohmann/json.hpp>
 #include <string>
@@ -29,7 +30,7 @@ void parse_and_validate_manifest(const nlohmann::json& m);
 
 // One handler per op. Receives the full step object (including its `op`
 // field, which handlers ignore via require_only). Throws on any error.
-class ProjectState;
+struct ProjectState;
 using OpHandler = std::function<void(ProjectState&, const nlohmann::json&)>;
 
 struct HandlerEntry {
@@ -44,5 +45,35 @@ public:
 private:
     std::unordered_map<std::string, HandlerEntry> m_handlers;
 };
+
+// The op that records ProjectState::added_pauses.
+inline constexpr const char* ADD_PAUSE_OP = "plate.add-pause";
+
+// A pause added by an earlier plate.add-pause step no longer passes its
+// z-based checks after the whole manifest ran. An InvalidStateError
+// (exit 7: the step's arguments were valid; later steps changed the state)
+// that carries the add step's 1-based index and op, so run_apply reports it
+// as a failure of that step.
+class AddedPauseRecheckError : public InvalidStateError {
+public:
+    AddedPauseRecheckError(const std::string& what, int step_index)
+        : InvalidStateError(what), m_step_index(step_index) {}
+    int         step_index() const noexcept { return m_step_index; }
+    const char* op() const noexcept { return ADD_PAUSE_OP; }
+private:
+    int m_step_index;
+};
+
+// Post-loop re-check of the pauses this manifest added
+// (ProjectState::added_pauses; plan 2026-12-11 section 6). Runs after the
+// op loop and before save, on --dry-run too. Each entry is dropped when its
+// plate is gone, or when no PausePrint within 1e-6 of its z remains on that
+// plate (a later remove-pause took it). Every other entry is refused when
+// it was added in grid mode and the plate has left grid mode since
+// (plate_grid_blocker), and otherwise goes through check_pause_z at the
+// plate's current index. The first failure throws
+// AddedPauseRecheckError. Pauses that were in the input project are never
+// re-checked. Entries are checked in step order.
+void recheck_added_pauses(ProjectState& state);
 
 } // namespace bambu_cli

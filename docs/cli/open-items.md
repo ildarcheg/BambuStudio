@@ -37,6 +37,17 @@ auto memory.
 - **`bambu-cli 0.2.0` (2026-12-04)** changed `object add` placement. Its
   `status.md` entry records unit, e2e, guide and abox A/B checks, but no
   Bambu Studio open + slice.
+- **`bambu-cli 0.3.0` plate pauses (2026-12-11): pending.** The
+  `plate add-pause` / `remove-pause` / `list-pauses` verbs and the
+  `plate.add-pause` / `plate.remove-pause` manifest ops pass the suite and
+  a CLI smoke, but no CLI-made pause has been opened and sliced in Bambu
+  Studio. The recipe is `manual-test.md` Step 25: the slider tick at the
+  intended layer, `M400 U1` after that layer's `; CHANGE_LAYER`, a GUI
+  "Save As" whose `Metadata/custom_gcode_per_layer.xml` matches the CLI's,
+  and `plate remove` keeping each plate's pauses. The deploy to
+  `bambu-cli-bin` waits for it (plan
+  `docs/superpowers/plans/2026-12-11-plate-pause-at-layer.md`, steps 10
+  and 11).
 
 ## Deployment
 
@@ -57,6 +68,40 @@ stale here.
 - No `config get`. Read keys with `config list` (`--object <name>` for a
   part's overrides) or straight from `Metadata/project_settings.config`
   in the 3MF.
+- `plate remove` does not erase the removed plate's entry in the
+  per-plate `wipe_tower_x` / `wipe_tower_y` vectors, so later plates
+  inherit the wrong wipe-tower position. The GUI's
+  `PartPlateList::delete_plate` does erase `values[index]`
+  (`src/slic3r/GUI/PartPlate.cpp`). Logged 2026-12-11 (pause-at-layer
+  plan, section 2), not fixed.
+- `plate remove` breaks the thumbnails of the plates after the removed
+  one in an unsliced project. `build_plate_thumbnail` (`src/cli/io.cpp`)
+  falls back to reading `Metadata/plate_<plate_index+1>.png` from the
+  source archive, but `plate_index` is already re-compacted, so each
+  later plate gets the picture of the plate just before it in the old
+  order. Sliced projects are unaffected: their bytes ride along in
+  `PlateData::plate_thumbnail`. Logged 2026-12-11, not fixed.
+- Plate verbs address plates only by name (`--plate <name>`). A
+  GUI-authored project can have unnamed plates, which no plate verb can
+  then target (an empty name would silently match the first unnamed
+  one). Wanted: a `--plate-index N` (1-based) alternative on every plate
+  verb and manifest op. Logged 2026-12-11.
+- orca-cli parity for plate pauses is pending. As far as is known,
+  `orca-cli` has no `add-pause` / `remove-pause` / `list-pauses` and no
+  matching manifest ops, and nobody has checked whether OrcaSlicer's
+  `plates_custom_gcodes` and `custom_gcode_per_layer.xml` handling allows
+  the same design. Re-clone the sibling before comparing (see
+  `CLAUDE.md`). Logged 2026-12-11.
+
+## Intentional divergences from the GUI
+
+- `plate remove` re-keys `Model::plates_custom_gcodes` (pauses, color
+  changes, custom G-code per layer): the removed plate's entry is
+  erased, higher keys shift down by one, and keys no plate owns are
+  dropped; `plate add` erases an orphan entry at the new plate's index.
+  The GUI's `delete_plate` has the same bug the CLI fixed (it leaves the
+  map keyed by the old indices, so a later plate's pauses land on the
+  wrong plate). Since 2026-12-11.
 
 ## Usage notes not (yet) in the agent guide
 
