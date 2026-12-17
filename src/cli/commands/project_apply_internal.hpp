@@ -46,33 +46,37 @@ private:
     std::unordered_map<std::string, HandlerEntry> m_handlers;
 };
 
-// The op that records ProjectState::added_pauses.
+// The ops that record ProjectState::added_pauses.
 inline constexpr const char* ADD_PAUSE_OP = "plate.add-pause";
+inline constexpr const char* ADD_GCODE_OP = "plate.add-gcode";
 
-// A pause added by an earlier plate.add-pause step no longer passes its
-// z-based checks after the whole manifest ran. An InvalidStateError
-// (exit 7: the step's arguments were valid; later steps changed the state)
-// that carries the add step's 1-based index and op, so run_apply reports it
-// as a failure of that step.
+// An item added by an earlier plate.add-pause or plate.add-gcode step no
+// longer passes its z-based checks after the whole manifest ran. An
+// InvalidStateError (exit 7: the step's arguments were valid; later steps
+// changed the state) that carries the add step's 1-based index and op, so
+// run_apply reports it as a failure of that step.
 class AddedPauseRecheckError : public InvalidStateError {
 public:
-    AddedPauseRecheckError(const std::string& what, int step_index)
-        : InvalidStateError(what), m_step_index(step_index) {}
+    AddedPauseRecheckError(const std::string& what, int step_index,
+                           const char* op = ADD_PAUSE_OP)
+        : InvalidStateError(what), m_step_index(step_index), m_op(op) {}
     int         step_index() const noexcept { return m_step_index; }
-    const char* op() const noexcept { return ADD_PAUSE_OP; }
+    const char* op() const noexcept { return m_op; }
 private:
-    int m_step_index;
+    int         m_step_index;
+    const char* m_op;
 };
 
-// Post-loop re-check of the pauses this manifest added
-// (ProjectState::added_pauses; plan 2026-12-11 section 6). Runs after the
-// op loop and before save, on --dry-run too. Each entry is dropped when its
-// plate is gone, or when no PausePrint within 1e-6 of its z remains on that
-// plate (a later remove-pause took it). Every other entry is refused when
-// it was added in grid mode and the plate has left grid mode since
-// (plate_grid_blocker), and otherwise goes through check_pause_z at the
-// plate's current index. The first failure throws
-// AddedPauseRecheckError. Pauses that were in the input project are never
+// Post-loop re-check of the pauses and custom G-code items this manifest
+// added (ProjectState::added_pauses; plan 2026-12-11 section 6, plan
+// 2026-12-16 section 6). Runs after the op loop and before save, on
+// --dry-run too. Each entry is dropped when its plate is gone, or when no
+// item of its type within 1e-6 of its z remains on that plate (a later
+// remove op took it). Every other entry is refused when it was added in
+// grid mode and the plate has left grid mode since (plate_grid_blocker),
+// and otherwise goes through check_layer_item_z at the plate's current
+// index. The first failure throws AddedPauseRecheckError naming the op that
+// added the entry. Items that were in the input project are never
 // re-checked. Entries are checked in step order.
 void recheck_added_pauses(ProjectState& state);
 

@@ -1495,18 +1495,39 @@ long long window_layer(const PauseCtx& c, double z) {
 
 std::string plate_label(const PauseCtx& c) { return "plate '" + c.plate_name + "'"; }
 
-// Step 3: state guards (exit 7).
-void check_pause_state(const PauseCtx& c) {
+// How the shared layer-item messages name the item type they work on
+// (PausePrint or Custom; plan 2026-12-16 section 6).
+struct ItemWords {
+    const char* name;     // "<name> at z ...", "no <name> at ..."
+    const char* a_name;   // "already has <a_name> at z", "<a_name> needs layer >= 2"
+    const char* fires;    // "<fires> before layer N"
+    const char* need;     // "<need> print_sequence 'by layer'"
+    const char* are;      // "<are> not supported there"
+};
+
+const ItemWords& words_of(CG::Type type) {
+    static const ItemWords pause{"pause", "a pause", "a pause fires", "pauses need",
+                                 "pauses are"};
+    static const ItemWords custom{"custom G-code", "custom G-code", "custom G-code runs",
+                                  "custom G-code needs", "custom G-code is"};
+    return type == CG::Custom ? custom : pause;
+}
+
+// Step 3: state guards (exit 7). Only a pause needs machine_pause_gcode.
+void check_item_state(const PauseCtx& c, CG::Type type) {
+    const ItemWords& w = words_of(type);
     if (c.by_object)
-        throw InvalidStateError(plate_label(c) +
-            " prints by object; pauses need print_sequence 'by layer'");
+        throw InvalidStateError(plate_label(c) + " prints by object; " + w.need +
+                                " print_sequence 'by layer'");
     if (c.spiral)
-        throw InvalidStateError(plate_label(c) +
-            " uses spiral vase mode; pauses are not supported there");
-    if (!c.has_pause_gcode)
-        throw InvalidStateError("machine_pause_gcode missing from the project config");
-    if (c.pause_gcode_empty)
-        throw InvalidStateError("machine_pause_gcode is empty; a pause would do nothing");
+        throw InvalidStateError(plate_label(c) + " uses spiral vase mode; " + w.are +
+                                " not supported there");
+    if (type == CG::PausePrint) {
+        if (!c.has_pause_gcode)
+            throw InvalidStateError("machine_pause_gcode missing from the project config");
+        if (c.pause_gcode_empty)
+            throw InvalidStateError("machine_pause_gcode is empty; a pause would do nothing");
+    }
     if (!c.has_printable)
         throw InvalidStateError(plate_label(c) + " has no printable instance");
 }
@@ -1581,58 +1602,22 @@ const char* item_type_name(CG::Type t) {
     }
 }
 
-} // namespace
+struct LayerItemsAdded {
+    std::vector<PausePoint> points;
+    std::string             text;   // the item text (Custom), "" for a pause
+};
 
-std::string format_z(double z) {
-    double r = std::round(z * 1e6) / 1e6;
-    if (!std::isfinite(r)) r = z;
-    if (r == 0.0) r = 0.0;   // no "-0"
-    std::ostringstream os;
-    os.imbue(std::locale::classic());
-    if (!std::isfinite(r)) { os << r; return os.str(); }
-    os << std::fixed << std::setprecision(6) << r;
-    std::string s = os.str();
-    if (s.find('.') != std::string::npos) {
-        while (!s.empty() && s.back() == '0') s.pop_back();
-        if (!s.empty() && s.back() == '.') s.pop_back();
-    }
-    return s;
-}
+// add_pauses / add_custom_gcodes (plan 2026-12-11 section 4, plan
+// 2026-12-16 section 4). <src> is the Custom item's text source, resolved
+// after the usage checks and before the plate lookup; nullptr for a pause.
+LayerItemsAdded add_layer_items(ProjectState& state,
+                                const std::string& plate_name,
+                                const std::vector<int>& layers,
+                                const std::vector<double>& zs,
+                                CG::Type type,
+                                const CustomGCodeSource* src) {
+    const ItemWords& w = words_of(type);
 
-std::string plate_grid_blocker(const ProjectState& state, int plate_index) {
-    if (plate_index < 0 || plate_index >= static_cast<int>(state.plate_data.size()) ||
-        !state.plate_data[static_cast<size_t>(plate_index)])
-        throw std::out_of_range("plate index " + std::to_string(plate_index + 1) +
-                                " not found");
-    return make_pause_ctx(state, plate_index).grid_blocker;
-}
-
-void check_pause_z(const ProjectState& state, int plate_index, double z) {
-    if (plate_index < 0 || plate_index >= static_cast<int>(state.plate_data.size()) ||
-        !state.plate_data[static_cast<size_t>(plate_index)])
-        throw std::out_of_range("plate index " + std::to_string(plate_index + 1) +
-                                " not found");
-    const PauseCtx c = make_pause_ctx(state, plate_index);
-    check_pause_state(c);
-    int layer = 0;
-    if (c.grid()) {
-        layer = on_grid_layer(c, z);
-        if (layer < 2)
-            throw InvalidStateError(
-                "pause at z " + fmt_z(z) + " on " + plate_label(c) +
-                " is no longer on a layer top (layer >= 2)");
-    } else if (at_or_below_first_layer(c, z)) {
-        throw InvalidStateError(
-            "pause at z " + fmt_z(z) + " on " + plate_label(c) +
-            " is at or below the first layer top (" + fmt_z(c.first) + ")");
-    }
-    check_pause_top(c, layer, z);
-}
-
-std::vector<PausePoint> add_pauses(ProjectState& state,
-                                   const std::string& plate_name,
-                                   const std::vector<int>& layers,
-                                   const std::vector<double>& zs) {
     // 1. Usage that needs no project state.
     if (plate_name.empty())
         throw std::invalid_argument("--plate must be non-empty");
@@ -1641,8 +1626,8 @@ std::vector<PausePoint> add_pauses(ProjectState& state,
     for (int n : layers)
         if (n < 2)
             throw std::invalid_argument(
-                "layer " + std::to_string(n) +
-                " is invalid: a pause fires before layer N, N >= 2");
+                "layer " + std::to_string(n) + " is invalid: " + w.fires +
+                " before layer N, N >= 2");
     {
         std::set<int> seen;
         for (int n : layers)
@@ -1653,6 +1638,8 @@ std::vector<PausePoint> add_pauses(ProjectState& state,
     for (double z : zs)
         if (!finite_positive(z))
             throw std::invalid_argument("z must be a finite number > 0");
+    LayerItemsAdded result;
+    if (src) result.text = resolve_custom_gcode(*src);
 
     // 2. Plate lookup.
     const int idx = plate_index_or_throw(state, plate_name);
@@ -1673,7 +1660,8 @@ std::vector<PausePoint> add_pauses(ProjectState& state,
             const int n = on_grid_layer(c, z);
             if (n == 1)
                 throw std::invalid_argument(
-                    "z " + fmt_z(z) + " is the layer-1 top; a pause needs layer >= 2");
+                    "z " + fmt_z(z) + " is the layer-1 top; " + w.a_name +
+                    " needs layer >= 2");
             targets.push_back({n, round_1e6(c.Z(n)), "z " + fmt_z(z)});
         }
     } else {
@@ -1682,7 +1670,7 @@ std::vector<PausePoint> add_pauses(ProjectState& state,
             if (at_or_below_first_layer(c, z))
                 throw std::invalid_argument(
                     "z " + fmt_z(z) + " is at or below the layer-1 top (" +
-                    fmt_z(c.first) + "); a pause needs layer >= 2");
+                    fmt_z(c.first) + "); " + w.a_name + " needs layer >= 2");
         for (double z : zs)
             targets.push_back({0, round_1e6(z), "z " + fmt_z(z)});
     }
@@ -1699,7 +1687,7 @@ std::vector<PausePoint> add_pauses(ProjectState& state,
         }
 
     // 3. State guards.
-    check_pause_state(c);
+    check_item_state(c, type);
 
     // 4. Grid guards (--layer only).
     if (!layers.empty() && !c.grid())
@@ -1710,7 +1698,8 @@ std::vector<PausePoint> add_pauses(ProjectState& state,
     for (const Target& t : targets)
         check_pause_top(c, t.layer, t.z);
 
-    // 6. Conflicts with existing items.
+    // 6. Conflicts with existing items: the same type is a duplicate, any
+    //    other type is refused (the slicer runs one item per layer).
     auto& map = state.model.plates_custom_gcodes;
     auto it = map.find(idx);
     if (it != map.end()) {
@@ -1719,9 +1708,9 @@ std::vector<PausePoint> add_pauses(ProjectState& state,
                 const bool hit = c.grid() ? in_grid_window(c, e.print_z, t.z)
                                           : std::abs(e.print_z - t.z) <= kZMatchTol;
                 if (!hit) continue;
-                if (e.type == CG::PausePrint)
+                if (e.type == type)
                     throw DuplicateNameError(
-                        plate_label(c) + " already has a pause at z " +
+                        plate_label(c) + " already has " + w.a_name + " at z " +
                         fmt_z(e.print_z) + " (" + t.what + ")");
                 throw InvalidStateError(
                     plate_label(c) + " already has a " + item_type_name(e.type) +
@@ -1739,26 +1728,29 @@ std::vector<PausePoint> add_pauses(ProjectState& state,
         it = map.emplace(idx, std::move(info)).first;
     }
     auto& gcodes = it->second.gcodes;
-    std::vector<PausePoint> out;
     for (const Target& t : targets) {
-        const CG::Item item{t.z, CG::PausePrint, 1, "", ""};
+        const CG::Item item{t.z, type, 1, "", result.text};
         gcodes.push_back(item);
-        out.push_back({c.grid() ? t.layer : 0, t.z, c.grid()});
+        result.points.push_back({c.grid() ? t.layer : 0, t.z, c.grid()});
     }
     // The importer keeps file order and the slicer's "lowest Z wins" relies
     // on sorted items: sort the whole vector (stable, so equal-z items keep
     // their order), not just the insertion point, in case it came unsorted.
     std::stable_sort(gcodes.begin(), gcodes.end());
-    std::sort(out.begin(), out.end(),
+    std::sort(result.points.begin(), result.points.end(),
               [](const PausePoint& a, const PausePoint& b) { return a.z < b.z; });
-    return out;
+    return result;
 }
 
-std::vector<PausePoint> remove_pauses(ProjectState& state,
-                                      const std::string& plate_name,
-                                      const std::vector<int>& layers,
-                                      const std::vector<double>& zs,
-                                      bool all) {
+// remove_pauses / remove_custom_gcodes: only items of <type> match.
+std::vector<PausePoint> remove_layer_items(ProjectState& state,
+                                           const std::string& plate_name,
+                                           const std::vector<int>& layers,
+                                           const std::vector<double>& zs,
+                                           bool all,
+                                           CG::Type type) {
+    const ItemWords& w = words_of(type);
+
     // Usage.
     if (plate_name.empty())
         throw std::invalid_argument("--plate must be non-empty");
@@ -1787,21 +1779,22 @@ std::vector<PausePoint> remove_pauses(ProjectState& state,
     static const std::vector<CG::Item> kNone;
     const std::vector<CG::Item>& gcodes = it != map.end() ? it->second.gcodes : kNone;
 
-    // Mark every matching PausePrint item; validate every target first.
+    // Mark every matching item of <type>; validate every target first.
     std::vector<bool> hit(gcodes.size(), false);
     auto mark = [&](auto&& match, const std::string& what) {
         bool any = false;
         for (size_t i = 0; i < gcodes.size(); ++i)
-            if (gcodes[i].type == CG::PausePrint && match(gcodes[i].print_z)) {
+            if (gcodes[i].type == type && match(gcodes[i].print_z)) {
                 hit[i] = true;
                 any = true;
             }
         if (!any)
-            throw std::out_of_range("no pause at " + what + " on " + plate_label(c));
+            throw std::out_of_range(std::string("no ") + w.name + " at " + what + " on " +
+                                    plate_label(c));
     };
     if (all) {
         for (size_t i = 0; i < gcodes.size(); ++i)
-            hit[i] = gcodes[i].type == CG::PausePrint;
+            hit[i] = gcodes[i].type == type;
     } else {
         for (int n : layers) {
             const double Zn = c.Z(n);
@@ -1820,12 +1813,100 @@ std::vector<PausePoint> remove_pauses(ProjectState& state,
         if (hit[i]) out.push_back(point_of(c, gcodes[i].print_z));
         else        kept.push_back(gcodes[i]);
     }
-    if (out.empty()) return out;       // --all with no pauses: no-op
+    if (out.empty()) return out;       // --all with none of <type>: no-op
     if (kept.empty()) map.erase(it);
     else              it->second.gcodes = std::move(kept);
     std::sort(out.begin(), out.end(),
               [](const PausePoint& a, const PausePoint& b) { return a.z < b.z; });
     return out;
+}
+
+} // namespace
+
+const char* layer_item_name(Slic3r::CustomGCode::Type type) {
+    return words_of(type).name;
+}
+
+std::string format_z(double z) {
+    double r = std::round(z * 1e6) / 1e6;
+    if (!std::isfinite(r)) r = z;
+    if (r == 0.0) r = 0.0;   // no "-0"
+    std::ostringstream os;
+    os.imbue(std::locale::classic());
+    if (!std::isfinite(r)) { os << r; return os.str(); }
+    os << std::fixed << std::setprecision(6) << r;
+    std::string s = os.str();
+    if (s.find('.') != std::string::npos) {
+        while (!s.empty() && s.back() == '0') s.pop_back();
+        if (!s.empty() && s.back() == '.') s.pop_back();
+    }
+    return s;
+}
+
+std::string plate_grid_blocker(const ProjectState& state, int plate_index) {
+    if (plate_index < 0 || plate_index >= static_cast<int>(state.plate_data.size()) ||
+        !state.plate_data[static_cast<size_t>(plate_index)])
+        throw std::out_of_range("plate index " + std::to_string(plate_index + 1) +
+                                " not found");
+    return make_pause_ctx(state, plate_index).grid_blocker;
+}
+
+void check_layer_item_z(const ProjectState& state, int plate_index, double z,
+                        Slic3r::CustomGCode::Type type) {
+    if (plate_index < 0 || plate_index >= static_cast<int>(state.plate_data.size()) ||
+        !state.plate_data[static_cast<size_t>(plate_index)])
+        throw std::out_of_range("plate index " + std::to_string(plate_index + 1) +
+                                " not found");
+    const PauseCtx c = make_pause_ctx(state, plate_index);
+    check_item_state(c, type);
+    const std::string what = std::string(words_of(type).name) + " at z " + fmt_z(z) +
+                             " on " + plate_label(c);
+    int layer = 0;
+    if (c.grid()) {
+        layer = on_grid_layer(c, z);
+        if (layer < 2)
+            throw InvalidStateError(what + " is no longer on a layer top (layer >= 2)");
+    } else if (at_or_below_first_layer(c, z)) {
+        throw InvalidStateError(what + " is at or below the first layer top (" +
+                                fmt_z(c.first) + ")");
+    }
+    check_pause_top(c, layer, z);
+}
+
+void check_pause_z(const ProjectState& state, int plate_index, double z) {
+    check_layer_item_z(state, plate_index, z, CG::PausePrint);
+}
+
+std::vector<PausePoint> add_pauses(ProjectState& state,
+                                   const std::string& plate_name,
+                                   const std::vector<int>& layers,
+                                   const std::vector<double>& zs) {
+    return add_layer_items(state, plate_name, layers, zs, CG::PausePrint, nullptr).points;
+}
+
+AddedCustomGCodes add_custom_gcodes(ProjectState& state,
+                                    const std::string& plate_name,
+                                    const std::vector<int>& layers,
+                                    const std::vector<double>& zs,
+                                    const CustomGCodeSource& src) {
+    LayerItemsAdded r = add_layer_items(state, plate_name, layers, zs, CG::Custom, &src);
+    return {std::move(r.points), std::move(r.text)};
+}
+
+std::vector<PausePoint> remove_pauses(ProjectState& state,
+                                      const std::string& plate_name,
+                                      const std::vector<int>& layers,
+                                      const std::vector<double>& zs,
+                                      bool all) {
+    return remove_layer_items(state, plate_name, layers, zs, all, CG::PausePrint);
+}
+
+std::vector<PausePoint> remove_custom_gcodes(ProjectState& state,
+                                             const std::string& plate_name,
+                                             const std::vector<int>& layers,
+                                             const std::vector<double>& zs,
+                                             bool all) {
+    return remove_layer_items(state, plate_name, layers, zs, all, CG::Custom);
 }
 
 std::vector<ListedPlatePauses> list_pauses(const ProjectState& state,
@@ -1852,6 +1933,9 @@ std::vector<ListedPlatePauses> list_pauses(const ProjectState& state,
                 ListedPlateItem li;
                 li.type = item_type_name(e.type);
                 li.z    = e.print_z;
+                // Any bytes a GUI-made or hand-edited item holds, made
+                // printable as JSON (plan 2026-12-16 section 5).
+                if (e.type == CG::Custom) li.gcode = sanitize_utf8(e.extra);
                 if (e.type == CG::PausePrint) ++lp.pause_count;
                 // An item the slicer applies to layer 1 fires before layer 1,
                 // i.e. before anything prints; add-pause refuses such a z.

@@ -1773,3 +1773,48 @@ Closes the "Mac build and test of 0.3.0 still to do" above.
     objects 1, filaments 4, pauses 0.
 - The Bambu Studio layer-2 checks of Step 25 (slider, G-code, GUI save
   round trip) were not run on the Mac.
+
+## 2026-12-16: per-plate custom G-code at layer (bambu-cli 0.4.0, not deployed)
+
+Plan `docs/superpowers/plans/2026-12-16-plate-custom-gcode-at-layer.md`,
+steps 1 to 8. New `plate add-gcode` / `plate remove-gcode` and manifest
+ops `plate.add-gcode` / `plate.remove-gcode`: a Custom item
+(`{z, Custom, 1, "", text}`, `type="4"` in `custom_gcode_per_layer.xml`)
+at a layer, with the same `--layer` / `--z` rules, state guards and
+conflict checks as pauses, minus `machine_pause_gcode`. `list-pauses`
+gives a `custom` item's text (`gcode` in JSON, its first line in text).
+Text rules in `src/cli/custom_gcode_text.cpp`: `--gcode` unescapes `\n`,
+`\r`, `\\`; `--gcode-file` and manifest `gcode` are verbatim; at most
+1023 bytes (the GUI editor's limit); strict UTF-8; no control characters
+but tab and newline; no lines starting with a G-code processor tag. The
+pause code was refactored into type-generic `add_layer_items` /
+`remove_layer_items` / `check_layer_item_z`; `AddedPause` carries its
+type, so `apply`'s re-check covers custom items and names
+`plate.add-gcode`. Docs: reference, guide (bed-drop recipe),
+manual-test Step 26, open-items, architecture.
+
+- **Characterization first.** `unit/test_pause_messages.cpp` pins the
+  pause messages and exit codes verbatim; it passed before the refactor
+  and still passes after it.
+- **Pre-existing test fix.** Under CTest's `--warn NoAssertions`, three
+  `unit/test_plate_pauses.cpp` cases failed (setup-only `SECTION`s). Each
+  section now asserts `plate_grid_blocker`'s result. The 0.3.0 runs were
+  green only because they ran without that flag.
+- **Plan correction.** The plan's test example `;CHANGE_LAYER` is not a
+  reserved tag: the tags start with a space, so only `; CHANGE_LAYER`
+  (at the start of the line) is one. Noted at the end of the plan.
+
+Verification (Windows, `build_v20902`): build exit 0, no `LNK4088`;
+`cli_tests --order rand --warn NoAssertions` **632 cases / 6581
+assertions, all green** (new: `unit/test_pause_messages.cpp`,
+`unit/test_plate_custom_gcode.cpp`, `unit/test_apply_custom_gcode.cpp`,
+`e2e/test_plate_custom_gcode.cpp`, `e2e/test_apply_custom_gcode.cpp`,
+`roundtrip/test_custom_gcode_layer_save.cpp`). Binary smoke
+(`--version` prints `bambu-cli 0.4.0`): reference + 10 mm cube, the
+guide's recipe from a file at layer 50 (`line_count` 10) and
+`--gcode "M117 hi\nG4 S1"` at layer 13 added; `add-pause --layer 13`
+exit 7; `--gcode "; CHANGE_LAYER"` exit 1; `list-pauses` text and JSON
+as documented; `remove-gcode --layer 13` then `--all` left no items.
+
+Still to do: GUI sign-off (Step 26, with 0.3.0's open checks B and C),
+the printer test of the recipe, the macOS build and test, then deploy.

@@ -115,8 +115,10 @@ std::string parse_pause_plate(const json& step, const char* op)
 
 // Optional 'layers' (non-empty array of integers in 2..INT_MAX, range-
 // checked on the JSON number before narrowing) and 'z' (non-empty array of
-// finite numbers). Floats, bools and strings are rejected.
-PauseTargets parse_pause_targets(const json& step, const char* op)
+// finite numbers). Floats, bools and strings are rejected. <fires> ends the
+// range message: "the pause fires" / "the custom G-code runs" (before layer N).
+PauseTargets parse_pause_targets(const json& step, const char* op,
+                                 const char* fires = "the pause fires")
 {
     PauseTargets t;
     if (step.contains("layers")) {
@@ -136,8 +138,8 @@ PauseTargets parse_pause_targets(const json& step, const char* op)
             if (!in_range)
                 throw ManifestFieldError(std::string(op) + ": 'layers' entry " +
                                          v.dump() + " is out of range (2.." +
-                                         std::to_string(INT_MAX) +
-                                         "; the pause fires before layer N)");
+                                         std::to_string(INT_MAX) + "; " + fires +
+                                         " before layer N)");
             t.layers.push_back(v.get<int>());
         }
         t.has_layers = true;
@@ -162,6 +164,25 @@ PauseTargets parse_pause_targets(const json& step, const char* op)
     return t;
 }
 
+// Optional boolean 'all' of a remove op, exclusive with 'layers' / 'z'; one
+// of them is required.
+bool parse_remove_all(const json& step, const char* op, const PauseTargets& t)
+{
+    bool all = false;
+    if (step.contains("all")) {
+        if (!step["all"].is_boolean())
+            throw ManifestFieldError(std::string(op) + ": 'all' must be a boolean");
+        all = step["all"].get<bool>();
+    }
+    if (all && (t.has_layers || t.has_z))
+        throw ManifestFieldError(std::string(op) +
+                                 ": 'all' is exclusive with 'layers' / 'z'");
+    if (!all && !t.has_layers && !t.has_z)
+        throw ManifestFieldError(std::string(op) +
+                                 ": give 'layers', 'z' or \"all\": true");
+    return all;
+}
+
 // First plate named <name>, or nullptr.
 Slic3r::PlateData* find_plate(ProjectState& s, const std::string& name)
 {
@@ -170,9 +191,38 @@ Slic3r::PlateData* find_plate(ProjectState& s, const std::string& name)
     return nullptr;
 }
 
+// Stop tracking the items of <type> this manifest added on <plate> and a
+// remove op has now removed, so a later re-add at the same z is attributed
+// to its own step. Only entries of <type> match: a pause and a custom item
+// never share a z within 1e-6 through ops, so this is defensive.
+void untrack_removed(ProjectState& s, const std::string& plate,
+                     const std::vector<PausePoint>& removed,
+                     Slic3r::CustomGCode::Type type)
+{
+    Slic3r::PlateData* pd = find_plate(s, plate);
+    auto& ap = s.added_pauses;
+    ap.erase(std::remove_if(ap.begin(), ap.end(), [&](const AddedPause& a) {
+                 if (a.plate != pd || a.type != type) return false;
+                 for (const PausePoint& p : removed)
+                     if (std::abs(p.z - a.z) <= 1e-6) return true;
+                 return false;
+             }),
+             ap.end());
+}
+
 } // namespace
 
-// ---------- post-loop re-check of added pauses ----------
+// ---------- post-loop re-check of added pauses and custom G-code ----------
+
+namespace {
+
+// The op that adds items of <type>, for the re-check's error report.
+const char* add_op_of(Slic3r::CustomGCode::Type type)
+{
+    return type == Slic3r::CustomGCode::Custom ? ADD_GCODE_OP : ADD_PAUSE_OP;
+}
+
+} // namespace
 
 void recheck_added_pauses(ProjectState& state)
 {
@@ -185,15 +235,14 @@ void recheck_added_pauses(ProjectState& state)
         const auto& map = state.model.plates_custom_gcodes;
         const auto mit  = map.find(index);
         if (mit == map.end())
-            continue;                                   // pause removed
+            continue;                                   // item removed
         const bool present = std::any_of(
             mit->second.gcodes.begin(), mit->second.gcodes.end(),
             [&](const Slic3r::CustomGCode::Item& it) {
-                return it.type == Slic3r::CustomGCode::PausePrint &&
-                       std::abs(it.print_z - a.z) <= 1e-6;
+                return it.type == a.type && std::abs(it.print_z - a.z) <= 1e-6;
             });
         if (!present)
-            continue;                                   // pause removed
+            continue;                                   // item removed
         kept.push_back(a);
     }
     std::stable_sort(kept.begin(), kept.end(),
@@ -203,26 +252,27 @@ void recheck_added_pauses(ProjectState& state)
     for (const AddedPause& a : kept) {
         const auto pit = std::find(state.plate_data.begin(), state.plate_data.end(), a.plate);
         const int index = static_cast<int>(pit - state.plate_data.begin());
-        // A pause added in grid mode was placed by layer arithmetic. If the
+        // An item added in grid mode was placed by layer arithmetic. If the
         // plate has left grid mode since (a raft, a layer_height override,
         // ...), the object layers moved under it although the height may
         // still pass the non-grid checks.
+        const std::string name = layer_item_name(a.type);
         if (a.added_in_grid) {
             const std::string blocker = plate_grid_blocker(state, index);
             if (!blocker.empty())
                 throw AddedPauseRecheckError(
-                    "pause at z " + format_z(a.z) + " on plate '" +
+                    name + " at z " + format_z(a.z) + " on plate '" +
                     state.plate_data[static_cast<size_t>(index)]->plate_name +
-                    "': layer mapping changed since the pause was added: " + blocker +
-                    "; re-add it with --z (re-checked after the last step)",
-                    a.step_index);
+                    "': layer mapping changed since the " + name + " was added: " +
+                    blocker + "; re-add it with --z (re-checked after the last step)",
+                    a.step_index, add_op_of(a.type));
         }
         try {
-            check_pause_z(state, index, a.z);
+            check_layer_item_z(state, index, a.z, a.type);
         } catch (const InvalidStateError& e) {
             throw AddedPauseRecheckError(
                 std::string(e.what()) + " (re-checked after the last step)",
-                a.step_index);
+                a.step_index, add_op_of(a.type));
         }
     }
     state.added_pauses = std::move(kept);
@@ -313,30 +363,59 @@ HandlerRegistry::HandlerRegistry()
         const char* op = "plate.remove-pause";
         const std::string plate = parse_pause_plate(step, op);
         const PauseTargets t = parse_pause_targets(step, op);
-        bool all = false;
-        if (step.contains("all")) {
-            if (!step["all"].is_boolean())
-                throw ManifestFieldError(std::string(op) + ": 'all' must be a boolean");
-            all = step["all"].get<bool>();
-        }
-        if (all && (t.has_layers || t.has_z))
-            throw ManifestFieldError(std::string(op) +
-                                     ": 'all' is exclusive with 'layers' / 'z'");
-        if (!all && !t.has_layers && !t.has_z)
-            throw ManifestFieldError(std::string(op) +
-                                     ": give 'layers', 'z' or \"all\": true");
+        const bool all = parse_remove_all(step, op, t);
         const auto removed = remove_pauses(s, plate, t.layers, t.zs, all);
-        // Stop tracking the pauses this manifest added and now removed, so
-        // a later re-add at the same z is attributed to its own step.
+        untrack_removed(s, plate, removed, Slic3r::CustomGCode::PausePrint);
+    };
+
+    // plate.add-gcode / plate.remove-gcode (plan 2026-12-16 section 2).
+    // Shape and type errors are ManifestFieldError (exit 1); everything
+    // else comes from add_custom_gcodes / remove_custom_gcodes unchanged.
+    // 'gcode' is taken verbatim (JSON has its own escapes); a relative
+    // 'gcode_file' resolves against the manifest's directory, as
+    // object.add's 'stl' does.
+    m_handlers[ADD_GCODE_OP].fn = [](ProjectState& s, const json& step) {
+        require_only(step, {"op", "plate", "layers", "z", "gcode", "gcode_file"});
+        const char* op = ADD_GCODE_OP;
+        const std::string plate = parse_pause_plate(step, op);
+        const PauseTargets t = parse_pause_targets(step, op, "the custom G-code runs");
+        if (!t.has_layers && !t.has_z)
+            throw ManifestFieldError(std::string(op) +
+                                     ": give 'layers', 'z' or both");
+        const bool has_text = step.contains("gcode");
+        const bool has_file = step.contains("gcode_file");
+        if (has_text && has_file)
+            throw ManifestFieldError(std::string(op) +
+                                     ": give 'gcode' or 'gcode_file', not both");
+        if (!has_text && !has_file)
+            throw ManifestFieldError(std::string(op) + ": give 'gcode' or 'gcode_file'");
+        CustomGCodeSource src;
+        if (has_text) {
+            if (!step["gcode"].is_string())
+                throw ManifestFieldError(std::string(op) + ": 'gcode' must be a string");
+            src.text = step["gcode"].get<std::string>();
+        } else {
+            if (!step["gcode_file"].is_string())
+                throw ManifestFieldError(std::string(op) + ": 'gcode_file' must be a string");
+            fs::path p = step["gcode_file"].get<std::string>();
+            if (!p.is_absolute() && !g_manifest_dir.empty())
+                p = fs::path(g_manifest_dir) / p;
+            src.file = p.string();
+        }
+        const AddedCustomGCodes added = add_custom_gcodes(s, plate, t.layers, t.zs, src);
         Slic3r::PlateData* pd = find_plate(s, plate);
-        auto& ap = s.added_pauses;
-        ap.erase(std::remove_if(ap.begin(), ap.end(), [&](const AddedPause& a) {
-                     if (a.plate != pd) return false;
-                     for (const PausePoint& p : removed)
-                         if (std::abs(p.z - a.z) <= 1e-6) return true;
-                     return false;
-                 }),
-                 ap.end());
+        for (const PausePoint& p : added.points)
+            s.added_pauses.push_back({pd, p.z, 0, p.grid, Slic3r::CustomGCode::Custom});
+    };
+
+    m_handlers["plate.remove-gcode"].fn = [](ProjectState& s, const json& step) {
+        require_only(step, {"op", "plate", "layers", "z", "all"});
+        const char* op = "plate.remove-gcode";
+        const std::string plate = parse_pause_plate(step, op);
+        const PauseTargets t = parse_pause_targets(step, op, "the custom G-code runs");
+        const bool all = parse_remove_all(step, op, t);
+        const auto removed = remove_custom_gcodes(s, plate, t.layers, t.zs, all);
+        untrack_removed(s, plate, removed, Slic3r::CustomGCode::Custom);
     };
 
     // ---------- object ops ----------
@@ -635,8 +714,9 @@ static void run_apply(OutputMode mode, const ApplyArgs& a)
             entry = &registry.lookup(op);   // may throw ManifestFieldError
             const std::size_t tracked = state.added_pauses.size();
             entry->fn(state, step);
-            // Stamp the pauses this step added (plate.add-pause) with the
-            // step index, for the post-loop re-check's error report.
+            // Stamp the items this step added (plate.add-pause,
+            // plate.add-gcode) with the step index, for the post-loop
+            // re-check's error report.
             for (std::size_t i = tracked; i < state.added_pauses.size(); ++i)
                 state.added_pauses[i].step_index = static_cast<int>(step_index);
         } catch (const ConfigBatchError& cbe) {
@@ -663,9 +743,9 @@ static void run_apply(OutputMode mode, const ApplyArgs& a)
         }
     }
 
-    // Stage 5b: re-check the pauses this manifest added against the final
-    // state (on --dry-run too). A failure is reported as a failure of the
-    // add step; nothing is written.
+    // Stage 5b: re-check the pauses and custom G-code items this manifest
+    // added against the final state (on --dry-run too). A failure is
+    // reported as a failure of the add step; nothing is written.
     try {
         recheck_added_pauses(state);
     } catch (const AddedPauseRecheckError& e) {

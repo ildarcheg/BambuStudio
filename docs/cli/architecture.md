@@ -66,9 +66,11 @@ Round-0 audit (every file, every feature, every integration point) is
 ## File layout
 
 - `src/cli/`: entry `main.cpp`; `io`, `project_ops`, `project_tab_ops`,
-  `invariant_guard`, `json_output`, `exception_dispatch` (M12: the
-  exception → exit-code table with the `ManifestFieldError` short
-  circuit), `apply_helpers` (M12: `require_only`, `parse_filament`,
+  `invariant_guard`, `json_output`, `custom_gcode_text.cpp` (0.4.0: the
+  `add-gcode` text rules, declared in `project_ops.hpp`),
+  `exception_dispatch` (M12: the exception → exit-code table with the
+  `ManifestFieldError` short circuit), `apply_helpers` (M12:
+  `require_only`, `parse_filament`,
   `parse_transform`, `ConfigBatchError`); `exit_codes.hpp`,
   `exceptions.hpp`, `project_state.hpp`; `stubs_for_libslic3r.cpp`,
   `nanosvg_impl.cpp`; `commands/` (one TU per top-level verb;

@@ -140,7 +140,7 @@ on its own plate):
 
 The ops:
 * `plate.`: `add`, `remove`, `rename`, `center`, `drop-to-bed`, `arrange`,
-  `auto-orient`, `add-pause`, `remove-pause`.
+  `auto-orient`, `add-pause`, `remove-pause`, `add-gcode`, `remove-gcode`.
 * `object.`: `add`, `remove`, `set-filament`, `auto-orient`,
   `split-to-parts`, `merge-parts`.
 * `config.`: `set`, `unset`.
@@ -300,6 +300,73 @@ Pauses belong to a plate.
   first. Remove a pause with `plate remove-pause --layer N` (or `--z`, or
   `--all`).
 
+## Custom G-code at a layer (lower the bed during a pause)
+
+`plate add-gcode` puts your own G-code at the start of a layer, as "Add
+custom G-code" on Bambu Studio's layer slider does. It takes the same
+`--layer` / `--z` targets as `add-pause`, with the same rules, and the text
+from `--gcode` or `--gcode-file` (`"gcode"` / `"gcode_file"` in a manifest).
+The reference lists the text rules; the main ones: at most 1023 bytes, and
+no lines starting with the slicer's own markers (`; CHANGE_LAYER`, ...).
+
+**Recipe: drop the bed 100 mm during a pause, raise it on Resume.** Save
+this as `bed-drop.gcode`:
+
+```
+; bed-drop.gcode: lower the bed 100 mm, pause, raise it back
+G91
+G1 Z100 F600
+G90
+M83
+M400 U1
+G91
+G1 Z-100 F600
+G90
+M83
+```
+
+```
+bambu-cli plate add-gcode <out>.3mf --plate Lid --layer 50 --gcode-file bed-drop.gcode
+```
+
+In a manifest: `{"op": "plate.add-gcode", "plate": "Lid", "layers": [50],
+"gcode_file": "bed-drop.gcode"}` (a relative path is resolved against the
+manifest's folder). The block runs before layer 50 prints, so the pause
+comes after layer 49.
+
+* **Why relative moves (`G91`).** The text reaches the printer as written:
+  placeholders such as `{layer_z}` aren't expanded, and the nozzle is at
+  the previous layer's height (plus any z-hop), not at layer 50's. A
+  +100 / -100 pair returns to exactly where it was. `G90` then `M83`
+  restores Bambu's absolute XYZ and relative extrusion, as Bambu's own A1
+  mini end G-code does after its `G91`.
+* **Headroom.** The block runs at about the item's z. `list-pauses` shows
+  that z, and `bambu-cli config list <out>.3mf` shows `printable_height`
+  (250 on most Bambu printers, 256 on the A1, 180 on the A1 mini). Keep
+  z + drop + a few mm under it. Past the end of travel the firmware clamps
+  the move or faults; after a clamp, `G1 Z-100` comes back lower than it
+  left and drives the print into the nozzle. The text can't guard itself
+  (Bambu's end G-code wraps the same drop in `{if (max_layer_z + 100.0) <
+  250}`, which needs placeholders), so for a tall print use a smaller drop,
+  the same number in both lines.
+* **Don't move Z from the printer's screen during the pause.** The return
+  move is relative, so any manual Z jog shifts every later layer.
+* **A1 and A1 mini.** Z+ raises the gantry instead of lowering the bed,
+  which gives the same clearance.
+* **Inserted parts** must stay below the print's top surface: the return
+  move goes back to the same height.
+* **One item per layer.** The pause is inside the text, so don't also
+  `add-pause` that layer (exit 7 either way round).
+* **How it shows up.** Bambu Studio's preview marks the layer as custom
+  G-code. The printer, and the sliced file's plate info, count the
+  `M400 U1` as a pause.
+* **Check it.** `bambu-cli plate list-pauses <out>.3mf` shows the item as
+  `custom` with its first line; `--json` gives the whole text in `gcode`.
+  Remove it with `plate remove-gcode --layer 50` (or `--z`, or `--all`),
+  which never touches pauses.
+* **Untested on hardware.** The bed drop and the return after Resume haven't
+  been run on a printer yet. Try a small print first.
+
 ## Project metadata (separate calls, after `apply`)
 
 * **Project info:**
@@ -378,9 +445,9 @@ Exit codes:
 | 2 | `file_not_found` | template, manifest or STL missing |
 | 3 | `parse_failure` | manifest is not valid JSON; 3MF unreadable |
 | 4 | `bad_config` | unknown setting key, invalid value, bad or missing cover image |
-| 5 | `duplicate_name` | plate name already used; aux picture name clash; a pause already on that layer |
+| 5 | `duplicate_name` | plate name already used; aux picture name clash; a pause (or custom G-code) already on that layer |
 | 6 | `unknown_reference` | plate or object name not found |
-| 7 | `invalid_state` | e.g. removing a plate that still has parts; a pause the plate can't take |
+| 7 | `invalid_state` | e.g. removing a plate that still has parts; a pause or custom G-code the plate can't take, or another item already on that layer |
 | 8 | `invariant_violation` | the save would have produced a broken file; nothing written |
 | 9 | `placement_failure` | manual `object.add` off the bed; `plate.arrange` can't fit the parts |
 

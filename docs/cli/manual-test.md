@@ -693,11 +693,133 @@ moved to the other plate.
 
 ---
 
+## Step 26: plate custom G-code -- add, slice, GUI round trip (0.4.0)
+
+Adds the guide's bed-drop recipe to a 10 mm cube at layer 50 (its top
+layer) and a one-line item at layer 13, plus a pause at layer 20 for
+contrast. Verifies that Bambu Studio shows both custom items on the slider
+with their text, emits the text verbatim after the layer change, counts the
+recipe's `M400 U1` as a pause in the sliced plate, and writes the same
+`custom_gcode_per_layer.xml` as the CLI. Run 0.3.0's open checks B and C
+(Step 25) in the same session.
+
+```powershell
+$root = "$env:TEMP\bambu-gcode-signoff"
+New-Item -ItemType Directory -Force $root | Out-Null
+Copy-Item "$pwd\tests\cli\fixtures\reference.3mf" "$root\in.3mf" -Force
+$cube = ("$pwd\tests\cli\fixtures\stls\cube.stl").Replace('\','\\')
+$recipe = @"
+; bed-drop.gcode: lower the bed 100 mm, pause, raise it back
+G91
+G1 Z100 F600
+G90
+M83
+M400 U1
+G91
+G1 Z-100 F600
+G90
+M83
+"@
+Set-Content -Path "$root\bed-drop.gcode" -Value $recipe -Encoding utf8
+$mf = @"
+{"version":1,"operations":[
+  {"op":"object.add","plate":"Plate 01 test","stl":"$cube","name":"cube"},
+  {"op":"plate.center","plate":"Plate 01 test"},
+  {"op":"plate.add-gcode","plate":"Plate 01 test","layers":[50],"gcode_file":"bed-drop.gcode"},
+  {"op":"plate.add-gcode","plate":"Plate 01 test","layers":[13],"gcode":"M117 layer 13 \u0442\u0435\u0441\u0442"},
+  {"op":"plate.add-pause","plate":"Plate 01 test","layers":[20]}
+]}
+"@
+Set-Content -Path "$root\m.json" -Value $mf
+& $cli --json project apply "$root\in.3mf" --manifest "$root\m.json" --output "$root\out.3mf"
+Write-Host "exit: $LASTEXITCODE"
+& $cli plate list-pauses "$root\out.3mf"
+Write-Host "exit: $LASTEXITCODE"
+```
+
+**Expected:** `apply` exits 0 with `"steps_applied":5` (Windows
+PowerShell 5.1 writes the recipe with a BOM, which the CLI drops).
+`list-pauses` exits 0 and prints:
+```
+1  Plate 01 test  pauses: 1
+    custom  z=2.6  layer=13  ok  "M117 layer 13 тест"
+    pause  z=4  layer=20  ok
+    custom  z=10  layer=50  ok  "; bed-drop.gcode: lower the bed 100 mm, pause, raise it back" (+9 more lines)
+```
+(The first line is quoted as a JSON string. Non-ASCII text is printed as
+UTF-8; run `[Console]::OutputEncoding = [Text.Encoding]::UTF8` first if the
+console shows it garbled.)
+
+**[BS layer-2 check] A: ticks on the slider.** Open `$root\out.3mf` in
+Bambu Studio, **Slice plate**. The vertical layer slider shows a custom
+G-code tick at layer **13** (height **2.60**), a pause tick at layer **20**
+(**4.00**) and a custom G-code tick at layer **50** (**10.00**); hovering a
+custom tick shows its text. Right-click the layer 50 tick, **Edit custom
+G-code**: the editor shows all ten lines of the recipe. Press **Cancel**.
+The Z +100 / -100 travel adds no layers to the slider.
+
+**[BS layer-2 check] B: the text in the G-code.** Export the plate's G-code
+to `$root\plate1.gcode`, then:
+
+```powershell
+Select-String -Path "$root\plate1.gcode" -Pattern ";CUSTOM_GCODE" -Context 10,11
+```
+
+**Expected:** two matches. Each is preceded, within the context, by its
+layer's change block (`; CHANGE_LAYER`, `; Z_HEIGHT: 2.6` and
+`; Z_HEIGHT: 10`) and followed directly by the item's text, verbatim:
+`M117 layer 13 тест` after the first, the ten recipe lines after the
+second, and none of that layer's extrusion before them.
+
+**[BS layer-2 check] C: the sliced plate counts the pause.** **Export plate
+sliced file** to `$root\sliced.gcode.3mf`, then:
+
+```powershell
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+function Get-ZipEntryText($zip, $name) {
+    $z = [IO.Compression.ZipFile]::OpenRead($zip)
+    try { (New-Object IO.StreamReader($z.GetEntry($name).Open())).ReadToEnd() }
+    finally { $z.Dispose() }
+}
+(Get-ZipEntryText "$root\sliced.gcode.3mf" "Metadata/slice_info.config") -split "`n" |
+    Select-String "pause"
+```
+
+**Expected:** the plate's `pause_count` (or its pause list) counts **2**:
+the layer 20 pause and the recipe's `M400 U1`. Record what the file
+actually says in `status.md`.
+
+**[BS layer-2 check] D: GUI save round trip.** **Save Project As**
+`$root\gui.3mf` without changing anything, then:
+
+```powershell
+$a = Get-ZipEntryText "$root\out.3mf" "Metadata/custom_gcode_per_layer.xml"
+$b = Get-ZipEntryText "$root\gui.3mf" "Metadata/custom_gcode_per_layer.xml"
+Compare-Object ($a -split "`n") ($b -split "`n")
+& $cli plate list-pauses "$root\gui.3mf"
+```
+
+**Expected:** `Compare-Object` prints nothing, or formatting differences
+only. The custom `<layer>` lines carry `type="4"` and the text in both
+`extra` and `gcode`. `list-pauses` on the GUI file prints the same as on
+`out.3mf`.
+
+**Printer test (hardware, owner).** Only after A to D: print a small object
+with the recipe a few layers up. The bed drops 100 mm (on the A1 / A1 mini
+the gantry rises), the printer waits, **Resume** brings it back, and the
+next layer shows no shift.
+
+[ ] open-and-verify in Bambu Studio -- not yet signed off
+[ ] printer test -- not yet run
+
+---
+
 ## Cleanup
 
 ```powershell
 Remove-Item $out -Force -ErrorAction SilentlyContinue
 Remove-Item "$env:TEMP\bambu-m12-signoff" -Recurse -Force -ErrorAction SilentlyContinue
+Remove-Item "$env:TEMP\bambu-gcode-signoff" -Recurse -Force -ErrorAction SilentlyContinue
 Remove-Item "$env:TEMP\bambu-pause-signoff" -Recurse -Force -ErrorAction SilentlyContinue
 ```
 

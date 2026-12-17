@@ -9,8 +9,10 @@
 
 namespace bambu_cli {
 
-// A pause added by a `project apply` plate.add-pause step, kept for the
-// post-loop re-check (recheck_added_pauses, project_apply_internal.hpp).
+// A pause or custom G-code item added by a `project apply` plate.add-pause
+// or plate.add-gcode step, kept for the post-loop re-check
+// (recheck_added_pauses, project_apply_internal.hpp). <type> is the item's
+// type (PausePrint or Custom); the re-check and the remove ops match on it.
 // <plate> identifies the plate by pointer, so later plate removals and
 // re-indexing don't confuse it; remove_plate erases a plate's entries
 // before deleting it, so the pointer never dangles or aliases a new plate.
@@ -23,6 +25,7 @@ struct AddedPause {
     double             z             = 0.0;
     int                step_index    = 0;
     bool               added_in_grid = false;
+    Slic3r::CustomGCode::Type type   = Slic3r::CustomGCode::PausePrint;
 };
 
 // Single-flow state container: every command does

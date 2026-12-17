@@ -3,6 +3,8 @@
 #include "exit_codes.hpp"
 #include "project_state.hpp"
 
+#include <cstddef>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -287,10 +289,13 @@ std::string merge_object_parts(ProjectState& state,
                                const std::string& name,
                                const MergePartsParams& p);
 
-// ---- Plate pauses (plan 2026-12-11-plate-pause-at-layer) -------------------
+// ---- Plate pauses and custom G-code (plans 2026-12-11-plate-pause-at-layer,
+// 2026-12-16-plate-custom-gcode-at-layer) -----------------------------------
 //
 // Pauses live in Model::plates_custom_gcodes, keyed by the 0-based plate
 // index, as CustomGCode::PausePrint items {print_z, PausePrint, 1, "", ""}.
+// Custom G-code items share the map as {print_z, Custom, 1, "", text}. Both
+// go through the same checks; the differences are noted on each function.
 //
 // "Grid mode" applies when none of the --layer grid guards fire
 // (multi_nozzle_diameter_mode on; precise_z_height or raft_layers > 0 on the
@@ -373,6 +378,14 @@ std::vector<PausePoint> add_pauses(ProjectState& state,
 // post-loop re-check of the pauses it added.
 void check_pause_z(const ProjectState& state, int plate_index, double z);
 
+// check_pause_z for an item of <type> (PausePrint or Custom): a Custom item
+// skips the machine_pause_gcode check, and messages name the type.
+void check_layer_item_z(const ProjectState& state, int plate_index, double z,
+                        Slic3r::CustomGCode::Type type);
+
+// How messages name an item of <type>: "pause" or "custom G-code".
+const char* layer_item_name(Slic3r::CustomGCode::Type type);
+
 // Remove PausePrint items from <plate_name> (plan section 5). Only PausePrint
 // items match; no on-grid / top-layer / sequence / spiral / pause-gcode
 // checks. --z matches stored items with |dz| <= 0.0011; --layer N matches
@@ -388,6 +401,77 @@ std::vector<PausePoint> remove_pauses(ProjectState& state,
                                       const std::vector<double>& zs,
                                       bool all);
 
+// ---- Custom G-code text (plan 2026-12-16 section 3) ------------------------
+
+// The largest custom G-code text, in bytes after normalization: Bambu
+// Studio's custom G-code editor holds 1023 bytes (IMSlider.hpp
+// m_custom_gcode[1024]) and truncates longer text when edited.
+inline constexpr std::size_t kMaxCustomGCodeBytes = 1023;
+
+// Where a custom G-code item's text comes from. Exactly one of <text> and
+// <file> must be set. <unescape> C-unescapes <text> (--gcode: \n newline,
+// \r carriage return, \\ backslash, \x -> x); the manifest's 'gcode' is
+// taken verbatim. <file> is a UTF-8 path, read verbatim.
+struct CustomGCodeSource {
+    std::optional<std::string> text;
+    std::optional<std::string> file;
+    bool                       unescape = false;
+};
+
+// The text a custom G-code item stores. Both or neither source ->
+// std::invalid_argument; a trailing lone backslash under <unescape> ->
+// std::invalid_argument. A file that cannot be opened or read ->
+// FileNotFoundError (exit 2); one over 64 KiB -> std::invalid_argument; a
+// leading UTF-8 BOM is dropped. Then CRLF and CR become LF and trailing
+// spaces, tabs and LFs are removed. Refused (std::invalid_argument, exit 1),
+// first match wins: empty text; invalid UTF-8 (strict), U+FFFE or U+FFFF; a
+// C0 control other than tab and LF; more than kMaxCustomGCodeBytes; a line
+// starting with a G-code processor tag (GCodeProcessor::ReservedTags, up to
+// five named).
+std::string resolve_custom_gcode(const CustomGCodeSource& src);
+
+// <s> with every invalid UTF-8 sequence (maximal subpart) replaced by
+// U+FFFD, so nlohmann::json can dump it.
+std::string sanitize_utf8(const std::string& s);
+
+// The first line of <s> and how many lines follow it. Lines end at LF, CRLF
+// or CR; trailing line breaks do not count.
+struct GCodeTextSummary {
+    std::string first_line;
+    int         more_lines = 0;
+};
+GCodeTextSummary summarize_gcode_text(const std::string& s);
+
+// ---- Custom G-code items ----------------------------------------------------
+
+struct AddedCustomGCodes {
+    std::vector<PausePoint> points;   // ascending z
+    std::string             gcode;    // the stored text (resolve_custom_gcode)
+};
+
+// Add Custom items, all with the same text, to <plate_name>: add_pauses'
+// targets and check order (plan 2026-12-16 section 4), except that
+//   - after the usage checks of step 1 the text is resolved
+//     (resolve_custom_gcode: exit 1, or exit 2 for a file), before the
+//     plate lookup;
+//   - the state guards do not check machine_pause_gcode;
+//   - an existing Custom item in a target's window -> DuplicateNameError
+//     (exit 5); any other type, pauses included -> InvalidStateError
+//     (exit 7).
+AddedCustomGCodes add_custom_gcodes(ProjectState& state,
+                                    const std::string& plate_name,
+                                    const std::vector<int>& layers,
+                                    const std::vector<double>& zs,
+                                    const CustomGCodeSource& src);
+
+// remove_pauses for Custom items: only Custom items match, and a target
+// matching none -> std::out_of_range "no custom G-code at ...".
+std::vector<PausePoint> remove_custom_gcodes(ProjectState& state,
+                                             const std::string& plate_name,
+                                             const std::vector<int>& layers,
+                                             const std::vector<double>& zs,
+                                             bool all);
+
 // One per-plate custom G-code item as list-pauses reports it.
 //   type:   "pause" | "custom" | "template" | "color_change" | "tool_change"
 //           | "unknown"
@@ -395,11 +479,14 @@ std::vector<PausePoint> remove_pauses(ProjectState& state,
 //   status: "above_top" > "first_layer" > "off_grid" > "layer_unknown" > "ok"
 //           (precedence; non-grid plates give "layer_unknown" for any item
 //           that is neither above_top nor first_layer)
+//   gcode:  custom items only: the stored text, invalid UTF-8 replaced by
+//           U+FFFD (sanitize_utf8); empty for every other type
 struct ListedPlateItem {
     std::string type;
     double      z     = 0.0;
     int         layer = 0;
     std::string status;
+    std::string gcode;
 };
 
 struct ListedPlatePauses {

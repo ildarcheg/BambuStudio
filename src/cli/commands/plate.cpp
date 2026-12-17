@@ -345,6 +345,95 @@ void register_plate_subcommands(CLI::App& app, OutputMode* mode_out) {
         });
     }
 
+    // --- plate add-gcode ----------------------------------------------
+    // Custom G-code at the start of layer N (--layer) or at a layer-top
+    // height (--z), the GUI slider's "Add custom G-code". Exit codes: 1
+    // usage or bad text, 2 --gcode-file not readable, 5 custom G-code
+    // already there, 6 plate not found, 7 state / grid / top-layer refusal
+    // or another item on that layer (plan 2026-12-16 sections 2-4). Both or
+    // neither text option is checked in the mutator, not by CLI11, so the
+    // usage checks run in the documented order.
+    {
+        struct A { std::string in, plate, layers, zs, gcode, gcode_file, out; };
+        auto* sc = plate->add_subcommand("add-gcode",
+            "add custom G-code to a plate: before layer N (--layer) or at a layer-top z (--z)");
+        auto a = std::make_shared<A>();
+        sc->add_option("in", a->in, "input .3mf")->required();
+        sc->add_option("--plate", a->plate, "target plate name")->required();
+        auto* o_layer = sc->add_option("--layer", a->layers,
+            "1-based object layers N[,N...] (N >= 2); the G-code runs before layer N");
+        auto* o_z = sc->add_option("--z", a->zs,
+            "layer-top heights MM[,MM...] in mm");
+        auto* o_gcode = sc->add_option("--gcode", a->gcode,
+            "the G-code text; \\n is a newline, \\\\ a backslash");
+        auto* o_file = sc->add_option("--gcode-file", a->gcode_file,
+            "read the G-code text from this file (verbatim)");
+        sc->add_option("--output", a->out, "output .3mf (defaults to in-place)");
+        sc->callback([a, mode_out, o_layer, o_z, o_gcode, o_file]() {
+            OutputMode mode = (mode_out && *mode_out == OutputMode::Json)
+                              ? OutputMode::Json : OutputMode::Text;
+            const std::string& out = a->out.empty() ? a->in : a->out;
+            const bool has_layer = o_layer->count() > 0;
+            const bool has_z     = o_z->count() > 0;
+            CustomGCodeSource src;
+            if (o_gcode->count() > 0) { src.text = a->gcode; src.unescape = true; }
+            if (o_file->count() > 0)  src.file = a->gcode_file;
+            run_mutation(mode, a->in, out, [&](ProjectState& s) {
+                std::vector<int>    layers;
+                std::vector<double> zs;
+                if (has_layer) layers = parse_int_list(a->layers, "--layer");
+                if (has_z)     zs     = parse_double_list(a->zs, "--z");
+                const auto added = add_custom_gcodes(s, a->plate, layers, zs, src);
+                MutationOutput r;
+                r.message = "custom G-code added to plate '" + a->plate + "': " +
+                            pause_points_text(added.points) + " -> " + out;
+                r.data = {{"plate", a->plate},
+                          {"custom_gcodes", pause_points_json(added.points)},
+                          {"line_count", 1 + summarize_gcode_text(added.gcode).more_lines}};
+                return r;
+            });
+        });
+    }
+
+    // --- plate remove-gcode -------------------------------------------
+    // Exit codes: 1 usage, 6 plate not found or a target matched no custom
+    // G-code, 7 --layer in non-grid mode (plan 2026-12-16 section 4).
+    {
+        struct A { std::string in, plate, layers, zs, out; bool all = false; };
+        auto* sc = plate->add_subcommand("remove-gcode",
+            "remove custom G-code from a plate (--layer, --z, or --all)");
+        auto a = std::make_shared<A>();
+        sc->add_option("in", a->in, "input .3mf")->required();
+        sc->add_option("--plate", a->plate, "target plate name")->required();
+        auto* o_layer = sc->add_option("--layer", a->layers,
+            "1-based object layers N[,N...] whose custom G-code to remove");
+        auto* o_z = sc->add_option("--z", a->zs,
+            "stored custom G-code heights MM[,MM...] (matched within 0.0011 mm)");
+        sc->add_flag("--all", a->all, "remove every custom G-code item on the plate");
+        sc->add_option("--output", a->out, "output .3mf (defaults to in-place)");
+        sc->callback([a, mode_out, o_layer, o_z]() {
+            OutputMode mode = (mode_out && *mode_out == OutputMode::Json)
+                              ? OutputMode::Json : OutputMode::Text;
+            const std::string& out = a->out.empty() ? a->in : a->out;
+            const bool has_layer = o_layer->count() > 0;
+            const bool has_z     = o_z->count() > 0;
+            run_mutation(mode, a->in, out, [&](ProjectState& s) {
+                std::vector<int>    layers;
+                std::vector<double> zs;
+                if (has_layer) layers = parse_int_list(a->layers, "--layer");
+                if (has_z)     zs     = parse_double_list(a->zs, "--z");
+                const auto removed = remove_custom_gcodes(s, a->plate, layers, zs, a->all);
+                MutationOutput r;
+                r.message = removed.empty()
+                    ? "no custom G-code on plate '" + a->plate + "'"
+                    : "custom G-code removed from plate '" + a->plate + "': " +
+                      pause_points_text(removed) + " -> " + out;
+                r.data = {{"plate", a->plate}, {"removed", pause_points_json(removed)}};
+                return r;
+            });
+        });
+    }
+
     // --- plate list-pauses --------------------------------------------
     // Read-only. Lists every per-plate custom G-code item (pauses and the
     // GUI's other item types) with its status (plan section 6).
@@ -377,14 +466,19 @@ void register_plate_subcommands(CLI::App& app, OutputMode* mode_out) {
                 mode, "plate list-pauses", "plate_count", "plates", plates,
                 [](const ListedPlatePauses& p) -> nlohmann::json {
                     nlohmann::json items = nlohmann::json::array();
-                    for (const auto& it : p.items)
-                        items.push_back({
+                    for (const auto& it : p.items) {
+                        nlohmann::json item = {
                             {"type",   it.type},
                             {"z",      it.z},
                             {"layer",  it.layer > 0 ? nlohmann::json(it.layer)
                                                     : nlohmann::json(nullptr)},
                             {"status", it.status},
-                        });
+                        };
+                        // Custom items carry their text (plan 2026-12-16
+                        // section 5), already valid UTF-8.
+                        if (it.type == "custom") item["gcode"] = it.gcode;
+                        items.push_back(std::move(item));
+                    }
                     return {
                         {"plate",       p.plate},
                         {"index",       p.index},
@@ -398,7 +492,17 @@ void register_plate_subcommands(CLI::App& app, OutputMode* mode_out) {
                     for (const auto& it : p.items) {
                         s << "    " << it.type << "  z=" << format_z(it.z);
                         if (it.layer > 0) s << "  layer=" << it.layer;
-                        s << "  " << it.status << "\n";
+                        s << "  " << it.status;
+                        // A custom item's first line, JSON-quoted, and how
+                        // many lines follow it.
+                        if (it.type == "custom") {
+                            const GCodeTextSummary g = summarize_gcode_text(it.gcode);
+                            s << "  " << nlohmann::json(g.first_line).dump();
+                            if (g.more_lines > 0)
+                                s << " (+" << g.more_lines << " more line"
+                                  << (g.more_lines == 1 ? "" : "s") << ")";
+                        }
+                        s << "\n";
                     }
                     return s.str();
                 });

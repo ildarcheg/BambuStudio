@@ -288,27 +288,35 @@ TEST_CASE("add_pauses: grid guards refuse --layer with 'use --z' (exit 7)",
     make_project(s);
     SECTION("multi_nozzle_diameter_mode") {
         set_project(s, "multi_nozzle_diameter_mode", "1");
+        CHECK_FALSE(bambu_cli::plate_grid_blocker(s, 0).empty());
     }
     SECTION("project precise_z_height") {
         set_project(s, "precise_z_height", "1");
+        CHECK_FALSE(bambu_cli::plate_grid_blocker(s, 0).empty());
     }
     SECTION("object precise_z_height") {
         obj0(s).config.set("precise_z_height", true);
+        CHECK_FALSE(bambu_cli::plate_grid_blocker(s, 0).empty());
     }
     SECTION("project raft_layers") {
         set_project(s, "raft_layers", "2");
+        CHECK_FALSE(bambu_cli::plate_grid_blocker(s, 0).empty());
     }
     SECTION("object raft_layers") {
         obj0(s).config.set("raft_layers", 3);
+        CHECK_FALSE(bambu_cli::plate_grid_blocker(s, 0).empty());
     }
     SECTION("object layer_height override") {
         obj0(s).config.set("layer_height", 0.12);
+        CHECK_FALSE(bambu_cli::plate_grid_blocker(s, 0).empty());
     }
     SECTION("variable layer height profile") {
         obj0(s).layer_height_profile.set(std::vector<double>{0.0, 0.2, 10.0, 0.1});
+        CHECK_FALSE(bambu_cli::plate_grid_blocker(s, 0).empty());
     }
     SECTION("height range setting layer_height") {
         obj0(s).layer_config_ranges[{2.0, 4.0}].set("layer_height", 0.1);
+        CHECK_FALSE(bambu_cli::plate_grid_blocker(s, 0).empty());
     }
     REQUIRE_THROWS_WITH(add(s, {13}), Catch::Contains("use --z"));
     REQUIRE_THROWS_AS(add(s, {13}), bambu_cli::InvalidStateError);
@@ -324,12 +332,15 @@ TEST_CASE("add_pauses: harmless per-object settings keep grid mode",
     make_project(s);
     SECTION("layer_height override equal to the project within 1e-6") {
         obj0(s).config.set("layer_height", 0.2000001);
+        CHECK(bambu_cli::plate_grid_blocker(s, 0).empty());
     }
     SECTION("height range without layer_height") {
         obj0(s).layer_config_ranges[{2.0, 4.0}].set("wall_loops", 3);
+        CHECK(bambu_cli::plate_grid_blocker(s, 0).empty());
     }
     SECTION("raft_layers 0 on the object") {
         obj0(s).config.set("raft_layers", 0);
+        CHECK(bambu_cli::plate_grid_blocker(s, 0).empty());
     }
     auto added = add(s, {13});
     REQUIRE(added[0].layer == 13);
@@ -413,9 +424,11 @@ TEST_CASE("add_pauses: a raft raises the non-grid top", "[unit][pause]") {
     make_project(s);
     SECTION("project raft_layers") {
         set_project(s, "raft_layers", "3");
+        CHECK_FALSE(bambu_cli::plate_grid_blocker(s, 0).empty());
     }
     SECTION("object raft_layers") {
         obj0(s).config.set("raft_layers", 3);
+        CHECK_FALSE(bambu_cli::plate_grid_blocker(s, 0).empty());
     }
     // Heights in the top millimetre, refused before the fix.
     REQUIRE(add(s, {}, {10.2, 10.6, 10.9}).size() == 3);

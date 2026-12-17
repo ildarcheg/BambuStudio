@@ -46,6 +46,14 @@ auto memory.
   `Metadata/custom_gcode_per_layer.xml` matches the CLI's). Plan
   `docs/superpowers/plans/2026-12-11-plate-pause-at-layer.md`, steps 10
   and 11.
+- **`bambu-cli 0.4.0` plate custom G-code (2026-12-16): not signed off.**
+  `manual-test.md` Step 26 (slider ticks with their text, the text after
+  the layer change in exported G-code, the sliced plate counting the
+  recipe's `M400 U1` as a pause, GUI Save As XML) has not been run, nor
+  the printer test of the guide's bed-drop recipe: whether the firmware
+  moves anything on its own during an `M400 U1` pause is unverified. Plan
+  `docs/superpowers/plans/2026-12-16-plate-custom-gcode-at-layer.md`,
+  steps 9 and 10.
 
 ## Deployment
 
@@ -84,12 +92,14 @@ stale here.
   then target (an empty name would silently match the first unnamed
   one). Wanted: a `--plate-index N` (1-based) alternative on every plate
   verb and manifest op. Logged 2026-12-11.
-- orca-cli parity for plate pauses is pending. As far as is known,
-  `orca-cli` has no `add-pause` / `remove-pause` / `list-pauses` and no
-  matching manifest ops, and nobody has checked whether OrcaSlicer's
-  `plates_custom_gcodes` and `custom_gcode_per_layer.xml` handling allows
-  the same design. Re-clone the sibling before comparing (see
-  `CLAUDE.md`). Logged 2026-12-11.
+- orca-cli parity for plate pauses and per-layer custom G-code
+  (`add-gcode` / `remove-gcode`, the `list-pauses` `gcode` field) is
+  pending. As far as is known, `orca-cli` has no `add-pause` /
+  `remove-pause` / `list-pauses` and no matching manifest ops, and
+  nobody has checked whether OrcaSlicer's `plates_custom_gcodes` and
+  `custom_gcode_per_layer.xml` handling allows the same design. Re-clone
+  the sibling before comparing (see `CLAUDE.md`). Logged 2026-12-11,
+  extended 2026-12-16.
 
 ## Intentional divergences from the GUI
 

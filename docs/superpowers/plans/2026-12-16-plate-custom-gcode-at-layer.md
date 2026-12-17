@@ -306,7 +306,7 @@ The recipe documents:
        - each invalid UTF-8 class, U+FFFE;
        - the 1023/1024-byte boundary;
        - a file over 64 KiB;
-       - a reserved tag (`;CHANGE_LAYER`, `; FEATURE: x`) refused, while the recipe's
+       - a reserved tag (`; CHANGE_LAYER`, `; FEATURE: x`) refused, while the recipe's
          own comment line passes.
    - **roundtrip:** multi-line text with `<`, `&`, `"`, `'`, a tab and a non-ASCII comment
      survives save and reload byte for byte. GUI-style pause, template and color-change
@@ -403,3 +403,9 @@ Changes:
   - 0.3.0's open GUI checks are folded into step 9;
   - a macOS step;
   - `line_count` corrected to 10.
+
+Implementation note (2026-12-16): the step 6 example `;CHANGE_LAYER` (no space) is not a
+reserved tag. `GCodeProcessor::ReservedTags` start with a space (`" CHANGE_LAYER"`), and
+the processor only matches a line that starts with `;` followed by the tag, so
+`;CHANGE_LAYER` and ` ; CHANGE_LAYER` (indented) are harmless and pass. The tests use
+`; CHANGE_LAYER`, and pin that the other two pass.

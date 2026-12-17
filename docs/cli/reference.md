@@ -1,10 +1,12 @@
 # bambu-cli command reference
 
 Every command, option, output and exit code of `bambu-cli`, for any project
-that uses it. This page describes `bambu-cli 0.3.0`. The pause commands,
-`inspect`'s `pause_count` and the custom G-code refusals were checked
-against that binary on 2026-12-11; everything else was checked against
-0.2.0 on 2026-12-04 and is unchanged.
+that uses it. This page describes `bambu-cli 0.4.0`. The custom G-code
+commands (`add-gcode`, `remove-gcode`, the two manifest ops and the
+`list-pauses` `gcode` field) were checked against that binary on
+2026-12-16; the pause commands, `inspect`'s `pause_count` and the custom
+G-code key refusals against 0.3.0 on 2026-12-11; everything else against
+0.2.0 on 2026-12-04, and is unchanged.
 
 For the workflow (templates, building a whole project in one call, checking
 the result, and a ready-made Python module), read
@@ -21,7 +23,8 @@ lookup table behind it.
 - [project](#project): `init`, `info`, `profile`, `aux`, `apply`
 - [plate](#plate): `add`, `remove`, `rename`, `list`, `center`,
   `drop-to-bed`, `arrange`, `auto-orient`; [pauses](#plate-pauses):
-  `add-pause`, `remove-pause`, `list-pauses`
+  `add-pause`, `remove-pause`, `list-pauses`;
+  [custom G-code](#plate-custom-g-code): `add-gcode`, `remove-gcode`
 - [object](#object): `add`, `list`, `remove`, `set-filament`,
   `split-to-parts`, `merge-parts`, `auto-orient`
 - [config](#config): `set`, `unset`, `list`
@@ -94,8 +97,8 @@ nothing added to `PATH`.
 - Plates and objects are addressed by name: an exact, case-sensitive match.
 - A plate can have an empty name. Many templates do, because Bambu Studio
   leaves the first plate unnamed. Address it with `--plate ""`, or
-  `"plate": ""` in a manifest. The pause commands are the exception: they
-  refuse an empty name (exit 1), so name the plate first.
+  `"plate": ""` in a manifest. The pause and custom G-code commands are the
+  exception: they refuse an empty name (exit 1), so name the plate first.
 - Object names don't have to be unique. Commands that take an object name
   act on **every object with that name**, so copies made with `--count`
   behave as one group. The exceptions are `split-to-parts` and
@@ -157,13 +160,13 @@ Judge success by the exit code. In `--verbose` mode, some log lines say
 | Exit | `code` | Meaning |
 |---|---|---|
 | 0 | `ok` | Success. |
-| 1 | `usage_error` | Bad command line, or a bad manifest: unknown op or field, wrong JSON type, unsupported version. Also a filament slot out of range, an unknown aux folder, `--cover` given with `--cover-name`, or a pause layer or height that can't be used (layer below 2, not a layer top, two on one layer). |
-| 2 | `file_not_found` | Input `.3mf`, manifest, STL or aux source file missing. |
+| 1 | `usage_error` | Bad command line, or a bad manifest: unknown op or field, wrong JSON type, unsupported version. Also a filament slot out of range, an unknown aux folder, `--cover` given with `--cover-name`, a pause or custom G-code layer or height that can't be used (layer below 2, not a layer top, two on one layer), or custom G-code text the CLI refuses (see [Plate custom G-code](#plate-custom-g-code)). |
+| 2 | `file_not_found` | Input `.3mf`, manifest, STL, aux source or `--gcode-file` file missing. |
 | 3 | `parse_failure` | Input is not a readable `.3mf`, or the manifest is not valid JSON. |
 | 4 | `bad_config` | Unknown setting key or invalid value, a system-managed key, a cover that isn't PNG/JPEG, an invalid aux name, or a field that can't be cleared. |
-| 5 | `duplicate_name` | Plate name already used, or a merge target part name already used. Also an aux file name already used by different content without `--force`, or a pause already on that layer. |
-| 6 | `unknown_reference` | Plate, object, part, aux entry or set key not found, or no pause where `remove-pause` looked. |
-| 7 | `invalid_state` | The operation can't apply in the current state: a plate that isn't empty, a mesh that won't split, parts that can't merge, an orientation failure, a pause the plate can't take (see [Plate pauses](#plate-pauses)), or a pause G-code key that pauses still need. |
+| 5 | `duplicate_name` | Plate name already used, or a merge target part name already used. Also an aux file name already used by different content without `--force`, or a pause (or custom G-code) already on that layer. |
+| 6 | `unknown_reference` | Plate, object, part, aux entry or set key not found, or nothing where `remove-pause` or `remove-gcode` looked. |
+| 7 | `invalid_state` | The operation can't apply in the current state: a plate that isn't empty, a mesh that won't split, parts that can't merge, an orientation failure, a pause or custom G-code the plate can't take (see [Plate pauses](#plate-pauses)), or a pause G-code key that pauses still need. |
 | 8 | `invariant_violation` | The saved file failed a post-write check; nothing was replaced. |
 | 9 | `placement_failure` | A manually placed object is off the bed, or `plate arrange` can't fit the objects. |
 
@@ -307,8 +310,8 @@ one save. See [Manifest format](#manifest-format-project-apply).
   errors exactly as a real run would, but never saves. That includes the
   pause G-code check made before saving (see [Conventions](#conventions));
   the archive checks made after writing need a written file and don't run.
-- **Pause re-check.** After the last step, the pauses the run added are
-  checked again against the final project (see
+- **Pause re-check.** After the last step, the pauses and custom G-code
+  items the run added are checked again against the final project (see
   [Manifest format](#manifest-format-project-apply)).
 - Text: `applied <n> ops -> <out>`, or `dry-run: <n> ops`
 - JSON `data`: `{"steps_applied": n, "dry_run": false, "output": "<out>"}`.
@@ -455,8 +458,12 @@ Lists every per-layer item on every plate, or on one plate with `--plate`
 - Text: one `<n>  <plate>  pauses: <k>` line per plate, 1-based, then one
   indented `<type>  z=<z>  layer=<n>  <status>` line per item, lowest first
   (`layer=` is left out when unknown). Heights in text output, here and in
-  the other pause commands, have up to 6 decimals with trailing zeros
-  dropped (`100.1375`, `4`), so they can be passed back as `--z`.
+  the other pause and custom G-code commands, have up to 6 decimals with
+  trailing zeros dropped (`100.1375`, `4`), so they can be passed back as
+  `--z`. A `custom` item's line goes on with its first line of G-code,
+  quoted and escaped as a JSON string, and ` (+K more lines)` when more
+  follow (lines end at LF, CRLF or CR; trailing line breaks don't count):
+  `custom  z=10  layer=50  ok  "; bed-drop" (+9 more lines)`.
 - JSON `data`:
 
   ```
@@ -469,7 +476,11 @@ Lists every per-layer item on every plate, or on one plate with `--plate`
   `plate_count` is the number of plates listed. `pause_count` counts only
   `pause` items.
 - `type` is `pause`, `custom`, `template`, `color_change`, `tool_change` or
-  `unknown`. Items other than pauses come from Bambu Studio.
+  `unknown`. `pause` and `custom` items come from these commands or from
+  Bambu Studio; the other types only from Bambu Studio.
+- `custom` items also have `gcode`, the text as stored. A Bambu Studio or
+  hand-edited file can hold any bytes there, so invalid UTF-8 is replaced
+  with U+FFFD in this field. No other item has `gcode`.
 - `layer` is the item's layer when it sits exactly on a layer top of a
   regular grid, otherwise `null`.
 - `status`, first match wins:
@@ -492,6 +503,89 @@ orientation or number can move it to another layer or above the top.
 Standalone commands don't re-check existing pauses: run `list-pauses` after
 such edits. Inside one `project apply` run the pauses it adds are
 re-checked at the end (see [Manifest format](#manifest-format-project-apply)).
+The same holds for custom G-code.
+
+### Plate custom G-code
+
+```
+bambu-cli plate add-gcode    <in.3mf> --plate <name> [--layer N[,N...]] [--z MM[,MM...]]
+                             (--gcode <text> | --gcode-file <path>) [--output <out>]
+bambu-cli plate remove-gcode <in.3mf> --plate <name>
+                             ([--layer N[,N...]] [--z MM[,MM...]] | --all) [--output <out>]
+```
+
+Your own G-code at the start of a layer, as Bambu Studio's "Add custom
+G-code" on the layer slider does. It is stored like a pause (a `custom` item
+at a height, listed by `list-pauses`) and runs before layer N prints: after
+the layer change, before the layer's first move. The nozzle is then still at
+the previous layer's height (plus any z-hop), over the point where that
+layer ended. For lowering the bed during a pause, see the guide's recipe.
+
+`--layer` and `--z` work exactly as for [pauses](#plate-pauses), with the
+same layer-grid rules, lists and "on that layer" windows. Every target of
+one call gets the same text.
+
+**The text.** Give exactly one of `--gcode` and `--gcode-file` (exit 1
+otherwise).
+- `--gcode <text>`: `\n` is a newline, `\r` a carriage return and `\\` a
+  backslash; any other `\x` is just `x`, so `\t` is a plain `t`, not a tab
+  (put a real tab in, or use a file). Real newlines in the argument (bash
+  `$'...'`, PowerShell `` `n ``) work too. A lone `\` at the end is exit 1;
+  `config set` gives exit 4 for the same value, because there it's a setting.
+- `--gcode-file <path>`: the file is used as it is, with no escapes. A
+  leading UTF-8 byte-order mark is dropped. A missing or unreadable file is
+  exit 2; a file over 64 KiB is exit 1 (a whole sliced G-code file given by
+  mistake).
+- Then CRLF and CR become LF, and trailing spaces, tabs and blank lines are
+  removed (the slicer adds its own newline).
+- Refused with exit 1, first match wins:
+  - empty or whitespace-only text (`--gcode ""` included);
+  - invalid UTF-8, or the code points U+FFFE and U+FFFF, which a 3MF can't
+    store;
+  - a control character other than tab and newline;
+  - more than **1023 bytes**: Bambu Studio's custom G-code editor holds no
+    more and cuts longer text when the item is edited there;
+  - a line that starts with one of the markers Bambu Studio's G-code
+    processor reserves, such as `; CHANGE_LAYER`, `; FEATURE: ` or
+    `; PAUSE_PRINTING` (up to five are named). They would corrupt the
+    preview and the time estimate. A comment like `; lower the bed` is fine.
+- Nothing else about the G-code is checked: the CLI doesn't know your
+  printer or what you mean. The text reaches the printer **as written**:
+  placeholders such as `{layer_z}` are not expanded.
+
+#### plate add-gcode
+
+The checks run in the same order as for [`add-pause`](#plate-add-pause),
+with three differences:
+
+| Exit | When |
+|---|---|
+| 1 | Empty `--plate`; neither `--layer` nor `--z`; a layer below 2; the same layer twice; a `--z` that isn't finite or isn't above 0. |
+| 1, 2 | The text: both or neither option, then the rules above (exit 2 for an unreadable file). This runs before the plate lookup. |
+| 6 | The plate doesn't exist. |
+| 1 | A `--z` off the layer grid or at the first layer's top; two targets on the same layer. |
+| 7 | The plate prints by object, or uses spiral vase mode; the plate has no printable object. `machine_pause_gcode` is **not** needed. |
+| 7 | `--layer` without a regular layer grid. |
+| 7 | A target above the plate's top layer. |
+| 5 | Custom G-code already on that layer. |
+| 7 | Another kind of per-layer item already on that layer, pauses included. Bambu Studio allows one item per layer (its own "Add custom G-code" silently replaces the item there; the CLI refuses). |
+
+- Text: `custom G-code added to plate '<name>': layer 50 (z 10) -> <file>`.
+- JSON `data`: `{"plate": "P", "custom_gcodes": [{"layer": 50, "z": 10.0}], "line_count": 10}`,
+  sorted by height. `layer` is `null` without a regular grid; `line_count`
+  is the number of lines of the stored text.
+
+#### plate remove-gcode
+
+As [`remove-pause`](#plate-remove-pause), for custom G-code items only: it
+never removes a pause or any other item in the same window.
+
+- Exit 6: the plate doesn't exist, or a `--layer` or `--z` value matches no
+  custom G-code (`no custom G-code at layer 13 on plate 'P'`).
+- `--all` on a plate with none succeeds and says
+  `no custom G-code on plate '<name>'`.
+- Text: `custom G-code removed from plate '<name>': layer 50 (z 10) -> <file>`
+- JSON `data`: `{"plate": "P", "removed": [{"layer": 50, "z": 10.0}]}`.
 
 ## object
 
@@ -715,6 +809,8 @@ A UTF-8 JSON file:
 | `plate.auto-orient` | `plate` | |
 | `plate.add-pause` | `plate`, plus `layers` and/or `z` | |
 | `plate.remove-pause` | `plate`, plus `layers` and/or `z`, **or** `"all": true` | |
+| `plate.add-gcode` | `plate`, plus `layers` and/or `z`, plus `gcode` **or** `gcode_file` | |
+| `plate.remove-gcode` | `plate`, plus `layers` and/or `z`, **or** `"all": true` | |
 | `object.add` | `plate`, `stl` | `name`, `filament`, `count`, `translate`, `rotate`, `scale` |
 | `object.remove` | `name` | |
 | `object.set-filament` | `name`, `filament` | `part` |
@@ -736,22 +832,30 @@ A UTF-8 JSON file:
 - `scale`: a number (uniform), or an object with any of `x`, `y`, `z`. A
   missing axis is 1.
 - An empty `translate`, `rotate` or `scale` object counts as absent.
-- In the two pause ops:
+- In the pause and custom G-code ops:
   - `plate` must be a non-empty string.
   - `layers`: a non-empty array of integers from 2 to 2147483647. `13.0`,
     `"13"` and `true` are rejected.
   - `z`: a non-empty array of finite numbers.
-  - `all`: a boolean, `remove-pause` only. `"all": true` can't be combined
+  - `all`: a boolean, the remove ops only. `"all": true` can't be combined
     with `layers` or `z`; `"all": false` counts as absent.
+  - `gcode` and `gcode_file`: strings, `plate.add-gcode` only, exactly one
+    of them. `gcode` is taken **as written**: JSON's own escapes (`\n`,
+    `\t`, `\\`) already give every character, so unlike `--gcode` (and
+    unlike `config.set`'s `value`) nothing more is unescaped. A relative
+    `gcode_file` is resolved against the manifest's folder, as `stl` is.
   - Breaking any of these, or giving none of `layers`, `z` and `all`, is
-    exit 1. The values themselves are checked as for the commands.
+    exit 1. The values themselves are checked as for the commands; a
+    missing `gcode_file` is exit 2.
 
 **Pause re-check:** after the last step, and before saving (on `--dry-run`
 too), every pause that a `plate.add-pause` step of this run added and that
 is still there is checked again against the final project: print sequence,
 spiral mode, `machine_pause_gcode`, a printable object on the plate, on a
 layer top with a regular grid (above the first layer's top without one),
-and not above the top layer. A pause added while the plate had a regular
+and not above the top layer. Custom G-code that a `plate.add-gcode` step
+added is checked the same way, without `machine_pause_gcode`, and a
+failure names `plate.add-gcode` and says `custom G-code`. A pause added while the plate had a regular
 grid (by `layers` or by `z`) also fails if the plate has lost it since,
 for instance through a raft or an object's own layer height: the object
 layers have moved under the stored height (`... layer mapping changed
@@ -765,12 +869,13 @@ that added the pause, and nothing is written:
 ```
 
 - Pauses on a plate that a later step removed, and pauses a later
-  `plate.remove-pause` took out, are not re-checked.
+  `plate.remove-pause` took out, are not re-checked; likewise custom
+  G-code that a later `plate.remove-gcode` took out.
 - Pauses already in the input project are never re-checked.
 - When several fail, the earliest add step is reported.
 
-**STL paths:** a relative `stl` path is resolved against the **manifest's
-folder**, not the current directory. An absolute path with forward slashes
+**STL paths:** a relative `stl` (or `gcode_file`) path is resolved against
+the **manifest's folder**, not the current directory. An absolute path with forward slashes
 works on every platform and needs no JSON escaping.
 
 **Batch settings:** `values` and `keys` are applied one key at a time. On
