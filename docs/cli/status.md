@@ -1894,3 +1894,63 @@ Test project for the printer, built only with the installed copy, in
 - On the A1, `G1 Z100` lifts the gantry after layer 1.
 - Not yet sliced in Bambu Studio or printed. Mac build and test of
   0.4.0 still to do.
+
+## 2026-12-16: bambu-cli 0.4.0 on macOS
+
+Closes the "Mac build and test of 0.4.0 still to do" above.
+
+- **Pull:** `git pull --ff-only origin master` fast-forwarded the Mac's
+  `master` from `306839ce2` to `cd0458342` (4 commits: the custom G-code
+  plan, feature `262112ba5`, review fixes `d3b02de75` and the Windows
+  deploy record). No local commits, no forced push.
+- **Build:** `SDKROOT` pinned to `MacOSX26.5.sdk`, then
+  `cmake --build . --target bambu-cli cli_tests` in the existing
+  `build/arm64` (CMake 4.3.2, Ninja 1.13.2, Apple clang 21). Exit 0,
+  about 2.5 minutes. Ninja re-ran CMake by itself for
+  `src/cli/custom_gcode_text.cpp` and the six new test files; no manual
+  reconfigure. No new warnings: the usual upstream header warnings, the
+  known Imath/zstd `ld` version warnings, and one in the CLI tree that
+  the 0.3.0 entry did not record:
+  - `-Wdangling-gsl` at `tests/cli/unit/test_plate_pauses.cpp:439`,
+    `for (const auto& i : bambu_cli::list_pauses(s, P1)[0].items)`.
+  - The line came in with `9f1742b73` (0.3.0), so the 0.3.0 build
+    compiled it too.
+  - It is a real C++17 dangling temporary: the loop reads `items` of a
+    vector destroyed before the loop starts, and the test passes by
+    luck. Left for a separate fix.
+- **Tests:** `cli_tests.app/Contents/MacOS/cli_tests --order rand --warn
+  NoAssertions`: all passed, 633 test cases / 6665 assertions, the same
+  as Windows.
+- **Deploy:** `~/Documents/bambu-cli-bin` copied (`cp -R`) to
+  `~/Documents/bambu-cli-bin.0.3.0`, then
+  `cmake --install build/arm64 --config Release --component bambu-cli
+  --prefix ~/Documents/bambu-cli-bin`: exit 0, one file (`bambu-cli`,
+  ~63.9 MB), the Apple install guard passed and `otool -L` lists only
+  `/usr/lib` and `/System/Library`. `bambu-cli --version` prints
+  `bambu-cli 0.4.0`.
+- **Smoke of the installed binary**, a bash script in a temp folder:
+  - Step 26 of `manual-test.md` (CLI part, translated to bash): the
+    recipe written with `printf` (UTF-8, no BOM), the Cyrillic text as
+    `\u` escapes in the manifest. `"steps_applied":5`, and `list-pauses`
+    printed the three lines shown there byte for byte (custom z=2.6
+    layer=13 with the Cyrillic text, pause z=4 layer=20, custom z=10
+    layer=50 "(+10 more lines)"). Raw UTF-8 Cyrillic in the manifest
+    gave the same output.
+  - Refusals of `plate add-gcode --plate "Plate 01 test" --layer 40` on
+    a cube project, each leaving the file unchanged:
+    - a `--gcode-file` with `G91` / `G1 Z100 F600` / `G90`: exit 1,
+      "relative move with a feedrate (line 2: G1 Z100 F600)";
+    - `--gcode ";VM400 U1"`: exit 1, the slicer-marker message;
+    - a folder as `--gcode-file`: exit 2;
+    - a UTF-16 `--gcode-file` (`iconv -t UTF-16`, BOM `FE FF`): exit 1,
+      "save it as UTF-8".
+  - The A1 bed-drop project, as on Windows: `project init` from
+    `tests/cli/fixtures/local/temp_project_for_bambu_studio.3mf`, then the
+    4-op manifest (rename the plate to "Cube", add
+    `000_01_test_cube.stl` as "cube", `plate.center`, `plate.add-gcode`
+    at layer 2 from the guide's 11-line `bed-drop.gcode`).
+    `"steps_applied":4`; `list-pauses` printed custom z=0.4 layer=2 ok
+    (+10 more lines). `Metadata/custom_gcode_per_layer.xml` holds one
+    `type="4"` layer with the recipe in both `extra` and `gcode`.
+- The Bambu Studio checks of Step 26 (A to D) and the printer test were
+  not run on the Mac.
