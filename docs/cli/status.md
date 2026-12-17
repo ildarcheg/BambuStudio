@@ -1821,7 +1821,7 @@ the printer test of the recipe, the macOS build and test, then deploy.
 
 ## 2026-12-16: custom G-code review fixes (bambu-cli 0.4.0, not deployed)
 
-An independent review of `4f6955166` found no code bugs, and confirmed that
+An independent review of `262112ba5` found no code bugs, and confirmed that
 the refactor left the pause commands unchanged: about 40 pause scenarios
 gave byte-identical output from the 0.3.0 and 0.4.0 binaries. Fixed, with
 details in the plan's review note:
@@ -1841,7 +1841,7 @@ details in the plan's review note:
     markers;
   - `;V<code>` lines, which the processor runs as commands;
   - GCodeEditor's own markers.
-  - The commit message of `4f6955166` and the entry above claimed the
+  - The commit message of `262112ba5` and the entry above claimed the
     wider check before this fix.
 - `reference.md` no longer claims every re-check failure says
   "custom G-code".
@@ -1861,3 +1861,36 @@ Verification (Windows, `build_v20902`):
   - the old `G1 Z100 F600` form, `;VM400 U1` and a PowerShell `Out-File`
     file are exit 1;
   - a folder is exit 2.
+
+## 2026-12-16: bambu-cli 0.4.0 deployed and pushed (Windows), bed-drop test file
+
+Deployed at the owner's request, before the Bambu Studio sign-off
+(Step 26) and the printer test.
+- Push: local `master` was rebased onto `origin/master` (`306839ce2`,
+  the Mac's 0.3.0 record), so the three custom G-code commits went up
+  as a fast-forward: no forced push, no archive tag. The rebase changed
+  only `CLAUDE.md` and `status.md`, so the build and the 633 / 6665 run
+  above still stand. The feature commit is now `262112ba5` (was
+  `4f6955166`).
+- `bambu-cli-bin` was backed up to `bambu-cli-bin.0.3.0`.
+- Then `cmake --install build_v20902 --component bambu-cli`: exit 0, 13
+  files, 17.4 MB.
+- With only `System32` on `PATH`, `bambu-cli --version` prints
+  `bambu-cli 0.4.0`.
+
+Test project for the printer, built only with the installed copy, in
+`C:\Users\ildar\Documents\bambu-cli-signoff\bed-drop-a1\`:
+- Template: `tests/cli/fixtures/local/temp_project_for_bambu_studio.3mf`
+  (Bambu Lab A1, 0.4 nozzle, 0.20mm Standard, first layer 0.2,
+  `printable_height` 256).
+- `project init`, then a 4-step manifest: rename the plate to "Cube", add
+  `000_01_test_cube.stl` (10 mm cube), `plate.center`, and
+  `plate.add-gcode` at layer 2 from `bed-drop.gcode` (the guide's recipe).
+- Result:
+  - `list-pauses` shows one `custom` item at z 0.4, layer 2, `ok`, 11
+    lines;
+  - the 3MF's `custom_gcode_per_layer.xml` holds it as `type="4"` with the
+    text in `extra` and `gcode`.
+- On the A1, `G1 Z100` lifts the gantry after layer 1.
+- Not yet sliced in Bambu Studio or printed. Mac build and test of
+  0.4.0 still to do.

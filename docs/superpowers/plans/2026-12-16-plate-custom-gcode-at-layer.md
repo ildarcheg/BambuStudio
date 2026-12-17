@@ -410,7 +410,7 @@ the processor only matches a line that starts with `;` followed by the tag, so
 `;CHANGE_LAYER` and ` ; CHANGE_LAYER` (indented) are harmless and pass. The tests use
 `; CHANGE_LAYER`, and pin that the other two pass.
 
-Review of the implementation (2026-12-16, independent subagent on `4f6955166`). It
+Review of the implementation (2026-12-16, independent subagent on `262112ba5`). It
 found no code bugs and three real problems, fixed in the follow-up commit:
 - **Section 1 "Emission ... verbatim" was wrong.** Every layer's G-code, the custom
   block included, passes through `GCodeEditor` (GCodeEditor.cpp `parse_layer_gcode` /
