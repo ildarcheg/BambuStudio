@@ -8,10 +8,15 @@
 #include "libslic3r/Config.hpp"                  // unescape_string_cstyle
 #include "libslic3r/GCode/GCodeProcessor.hpp"    // contains_reserved_tags
 
+#include <boost/algorithm/string/predicate.hpp>
+#include <boost/filesystem.hpp>
+#include <boost/nowide/convert.hpp>
 #include <boost/nowide/fstream.hpp>
 
+#include <cctype>
 #include <cstdint>
 #include <cstdio>
+#include <cstring>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -70,6 +75,12 @@ int line_of(const std::string& s, std::size_t pos) {
 }
 
 std::string read_gcode_file(const std::string& path) {
+    // A directory opens as a stream on POSIX and reads as empty: refuse it
+    // as missing. The path is widened, so this holds without the UTF-8
+    // locale main() imbues.
+    boost::system::error_code ec;
+    if (boost::filesystem::is_directory(boost::filesystem::path(boost::nowide::widen(path)), ec))
+        throw FileNotFoundError("G-code file not found (a directory): " + path);
     boost::nowide::ifstream in(path, std::ios::in | std::ios::binary);
     if (!in)
         throw FileNotFoundError("G-code file not found: " + path);
@@ -81,6 +92,9 @@ std::string read_gcode_file(const std::string& path) {
     if (data.size() > kMaxGCodeFileBytes)
         throw std::invalid_argument("G-code file " + path +
                                     " is larger than 64 KiB; give the text for one layer");
+    if (data.compare(0, 2, "\xFF\xFE") == 0 || data.compare(0, 2, "\xFE\xFF") == 0)
+        throw std::invalid_argument("G-code file " + path +
+                                    " is UTF-16 text; save it as UTF-8");
     if (data.compare(0, 3, "\xEF\xBB\xBF") == 0) data.erase(0, 3);
     return data;
 }
@@ -100,6 +114,106 @@ std::string normalize(const std::string& raw) {
     while (!out.empty() && (out.back() == ' ' || out.back() == '\t' || out.back() == '\n'))
         out.pop_back();
     return out;
+}
+
+std::vector<std::string> split_lines(const std::string& t) {
+    std::vector<std::string> lines;
+    std::size_t start = 0;
+    for (;;) {
+        const std::size_t nl = t.find('\n', start);
+        lines.push_back(t.substr(start, nl == std::string::npos ? std::string::npos : nl - start));
+        if (nl == std::string::npos) return lines;
+        start = nl + 1;
+    }
+}
+
+// Whether Bambu Studio's slicer reads <line> as one of its own markers or
+// commands rather than passing it to the printer untouched:
+//   - GCodeProcessor (GCodeProcessor.cpp process_gcode_line, process_tags):
+//     a comment line starting with a ReservedTags or CustomTags entry, or
+//     with one of the other markers it acts on (Z_HEIGHT, object labels,
+//     PA line calibration), or ";V<G/M/T code>", which it runs as a command
+//     (";VM400 U1" would count a pause the printer never makes);
+//   - GCodeEditor (GCodeEditor.cpp parse_layer_gcode), the post-processor
+//     every layer's G-code passes through: its ";_..." markers, its
+//     object / cooling-node / slow-down comments, and the markers it looks
+//     for anywhere in a line.
+// The processor only reads a comment at the very start of a line (its
+// tags start with a space: ";CHANGE_LAYER" and " ; CHANGE_LAYER" are
+// plain comments to it).
+bool is_slicer_marker(const std::string& line) {
+    using boost::starts_with;
+    using boost::contains;
+    using Slic3r::GCodeProcessor;
+    if (line.size() > 2 && line[0] == ';') {
+        std::vector<std::string> found;
+        if (GCodeProcessor::contains_reserved_tags(line, 1, found)) return true;
+        const std::string c = line.substr(1);
+        for (int i = 0; i <= static_cast<int>(GCodeProcessor::CustomETags::FilamentChangeGCodeEnd); ++i)
+            if (starts_with(c, GCodeProcessor::custom_tags(
+                                   static_cast<GCodeProcessor::CustomETags>(i))))
+                return true;
+        for (const char* tag : {" Z_HEIGHT:", " start printing object",
+                                " stop printing object", " PA_LINE_CALIBRATION_"})
+            if (starts_with(c, tag)) return true;
+        if ((c[0] == 'V' || c[0] == 'v') && c[1] != '\0' &&
+            std::strchr("GMTgmt", c[1]) != nullptr &&
+            std::isdigit(static_cast<unsigned char>(c[2])))
+            return true;
+        if (c[0] == '_') return true;
+        for (const char* tag : {" Slow Down Start", " Slow Down End", " OBJECT_ID: ",
+                                " COOLING_NODE: "})
+            if (starts_with(c, tag)) return true;
+    }
+    for (const char* tag : {";_EXTRUDE_SET_SPEED", ";_EXTERNAL_PERIMETER", ";_WIPE",
+                            ";not reset fan", ";set fan changing filament",
+                            ";not set fan changing filament"})
+        if (contains(line, tag)) return true;
+    return false;
+}
+
+// The command word of <line>, upper-cased, without leading blanks and the
+// comment: "  g91 ; rel" -> "G91".
+std::string command_of(const std::string& line) {
+    std::size_t i = 0;
+    while (i < line.size() && (line[i] == ' ' || line[i] == '\t')) ++i;
+    std::string cmd;
+    for (; i < line.size() && line[i] != ' ' && line[i] != '\t' && line[i] != ';'; ++i)
+        cmd += static_cast<char>(std::toupper(static_cast<unsigned char>(line[i])));
+    return cmd;
+}
+
+// GCodeEditor reads every "G0 " .. "G3 " line as an absolute move. A line
+// with an F word whose feedrate is already set gets its F removed, or is
+// dropped whole when its length, worked out from absolute coordinates, is
+// zero (GCodeEditor.cpp write_layer_gcode). After G91 that length is wrong,
+// so a real relative move can vanish: "G91 / G1 Z100 F600" is dropped when
+// the nozzle happens to be at Z 100 and F600 is set. A move without F, or
+// a "G1 F600" line on its own, is never at risk. Returns the 1-based line
+// of the first relative move with both an axis and an F word, or 0.
+int first_relative_move_with_feedrate(const std::vector<std::string>& lines) {
+    bool relative = false;
+    for (std::size_t n = 0; n < lines.size(); ++n) {
+        const std::string& line = lines[n];
+        const std::string cmd = command_of(line);
+        if (cmd == "G90") relative = false;
+        else if (cmd == "G91") relative = true;
+        if (!relative) continue;
+        if (!(boost::starts_with(line, "G0 ") || boost::starts_with(line, "G1 ") ||
+              boost::starts_with(line, "G2 ") || boost::starts_with(line, "G3 ")))
+            continue;
+        bool axis = false, feed = false;
+        std::size_t i = 3;
+        for (;;) {
+            while (i < line.size() && (line[i] == ' ' || line[i] == '\t')) ++i;
+            if (i >= line.size() || line[i] == ';') break;
+            if (line[i] == 'X' || line[i] == 'Y' || line[i] == 'Z') axis = true;
+            if (line[i] == 'F') feed = true;
+            while (i < line.size() && line[i] != ' ' && line[i] != '\t') ++i;
+        }
+        if (axis && feed) return static_cast<int>(n) + 1;
+    }
+    return 0;
 }
 
 void check_text(const std::string& t) {
@@ -136,17 +250,26 @@ void check_text(const std::string& t) {
             "the custom G-code is " + std::to_string(t.size()) + " bytes; the limit is " +
             std::to_string(kMaxCustomGCodeBytes) +
             ", the size of Bambu Studio's custom G-code editor");
-    std::vector<std::string> tags;
-    if (Slic3r::GCodeProcessor::contains_reserved_tags(t, 5, tags)) {
-        std::string list;
-        for (const std::string& tag : tags) {
-            if (!list.empty()) list += ", ";
-            list += ";" + tag;
-        }
-        throw std::invalid_argument(
-            "the custom G-code has lines Bambu Studio's G-code processor reserves "
-            "for its own markers: " + list);
+    const std::vector<std::string> lines = split_lines(t);
+    std::string list;
+    int listed = 0;
+    for (const std::string& line : lines) {
+        if (listed == 5) break;
+        if (!is_slicer_marker(line)) continue;
+        if (!list.empty()) list += ", ";
+        list += line;
+        ++listed;
     }
+    if (listed > 0)
+        throw std::invalid_argument(
+            "the custom G-code has lines Bambu Studio's slicer reads as its own markers "
+            "or commands: " + list);
+    if (const int n = first_relative_move_with_feedrate(lines))
+        throw std::invalid_argument(
+            "the custom G-code has a relative move with a feedrate (line " +
+            std::to_string(n) + ": " + lines[static_cast<std::size_t>(n) - 1] +
+            "); Bambu Studio's G-code post-processor can drop such a line. Set the "
+            "feedrate on its own line first (G1 F600) and leave F off the moves");
 }
 
 } // namespace

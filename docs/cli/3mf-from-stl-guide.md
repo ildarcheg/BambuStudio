@@ -306,8 +306,10 @@ Pauses belong to a plate.
 custom G-code" on Bambu Studio's layer slider does. It takes the same
 `--layer` / `--z` targets as `add-pause`, with the same rules, and the text
 from `--gcode` or `--gcode-file` (`"gcode"` / `"gcode_file"` in a manifest).
-The reference lists the text rules; the main ones: at most 1023 bytes, and
-no lines starting with the slicer's own markers (`; CHANGE_LAYER`, ...).
+The reference lists the text rules; the main ones: at most 1023 bytes, no
+lines starting with the slicer's own markers (`; CHANGE_LAYER`, ...), and no
+`F` on a relative move (see below). Save a G-code file as UTF-8, not
+UTF-16.
 
 **Recipe: drop the bed 100 mm during a pause, raise it on Resume.** Save
 this as `bed-drop.gcode`:
@@ -315,12 +317,13 @@ this as `bed-drop.gcode`:
 ```
 ; bed-drop.gcode: lower the bed 100 mm, pause, raise it back
 G91
-G1 Z100 F600
+G1 F600
+G1 Z100
 G90
 M83
 M400 U1
 G91
-G1 Z-100 F600
+G1 Z-100
 G90
 M83
 ```
@@ -334,12 +337,20 @@ In a manifest: `{"op": "plate.add-gcode", "plate": "Lid", "layers": [50],
 manifest's folder). The block runs before layer 50 prints, so the pause
 comes after layer 49.
 
-* **Why relative moves (`G91`).** The text reaches the printer as written:
-  placeholders such as `{layer_z}` aren't expanded, and the nozzle is at
-  the previous layer's height (plus any z-hop), not at layer 50's. A
-  +100 / -100 pair returns to exactly where it was. `G90` then `M83`
-  restores Bambu's absolute XYZ and relative extrusion, as Bambu's own A1
-  mini end G-code does after its `G91`.
+* **Why relative moves (`G91`).** Placeholders such as `{layer_z}` aren't
+  expanded in the text, and the nozzle is at the previous layer's height
+  (plus any z-hop), not at layer 50's. A +100 / -100 pair returns to
+  exactly where it was. `G90` then `M83` restores Bambu's absolute XYZ and
+  relative extrusion, as Bambu's own A1 mini end G-code does after its
+  `G91`.
+* **Why `G1 F600` on its own line.** Bambu Studio's G-code post-processor
+  reads every move as absolute. It drops a move whose feedrate is already
+  set when, read that way, the move goes nowhere: `G1 Z100 F600` would
+  vanish whenever the nozzle sits at Z 100 with F600 set, and `G1 Z-100`
+  would then drive the print into the nozzle. A move without `F` is never
+  touched, so the CLI refuses `F` on a move after `G91` (exit 1). The
+  post-processor may drop the `G1 F600` line itself when F600 is already
+  in force, which changes nothing.
 * **Headroom.** The block runs at about the item's z. `list-pauses` shows
   that z, and `bambu-cli config list <out>.3mf` shows `printable_height`
   (250 on most Bambu printers, 256 on the A1, 180 on the A1 mini). Keep

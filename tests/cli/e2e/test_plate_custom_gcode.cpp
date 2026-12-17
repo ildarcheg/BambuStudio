@@ -30,7 +30,7 @@ const std::string P1 = "Plate 01 test";
 
 const std::string RECIPE =
     "; bed-drop.gcode: lower the bed 100 mm, pause, raise it back\n"
-    "G91\nG1 Z100 F600\nG90\nM83\nM400 U1\nG91\nG1 Z-100 F600\nG90\nM83\n";
+    "G91\nG1 F600\nG1 Z100\nG90\nM83\nM400 U1\nG91\nG1 Z-100\nG90\nM83\n";
 
 // Reference + a 10 mm cube on plate 1 (layer 0.2: top layer 50), after
 // <tweak>, saved to a fresh temp path.
@@ -91,7 +91,7 @@ TEST_CASE("plate add-gcode / remove-gcode: --json shapes and the stored text",
                                  "--layer", "20", "--z", "2.6", "--gcode-file", g}));
     const json& ad = a.at("data");
     CHECK(ad.at("plate") == P1);
-    CHECK(ad.at("line_count") == 10);
+    CHECK(ad.at("line_count") == 11);
     REQUIRE(ad.at("custom_gcodes").size() == 2);
     CHECK(ad["custom_gcodes"][0].at("layer") == 13);
     CHECK(ad["custom_gcodes"][0].at("z").get<double>() == Approx(2.6).margin(1e-9));
@@ -134,11 +134,11 @@ TEST_CASE("plate add-gcode: --gcode escapes from the command line",
     const std::string p = make_input("_cg_escapes.3mf");
     json a = parse_ok(spawn_cli({"--json", "plate", "add-gcode", p, "--plate", P1,
                                  "--layer", "13", "--gcode",
-                                 "G91\\nG1 Z5 F600\\nM117 a\\\\b\\tc\nG90"}));
+                                 "G91\\nG1 Z5\\nM117 a\\\\b\\tc\nG90"}));
     CHECK(a["data"].at("line_count") == 4);
     const auto items = stored_items(p);
     REQUIRE(items.size() == 1);
-    CHECK(items[0].extra == "G91\nG1 Z5 F600\nM117 a\\btc\nG90");
+    CHECK(items[0].extra == "G91\nG1 Z5\nM117 a\\btc\nG90");
 }
 
 TEST_CASE("plate add-gcode / remove-gcode: text output", "[e2e][plate][custom_gcode]") {
@@ -180,6 +180,7 @@ TEST_CASE("plate add-gcode: exit codes; the file is untouched on failure",
     CHECK(add({"--layer", "13", "--gcode", "G1\\"}) == 1);   // lone backslash (no space:
     // Boost.Process would quote the arg, and the CRT reads \" as a quote)
     CHECK(add({"--layer", "13", "--gcode", "; CHANGE_LAYER"}) == 1);        // reserved tag
+    CHECK(add({"--layer", "13", "--gcode", "G91\\nG1 Z1 F600\\nG90"}) == 1); // relative F
     CHECK(add({"--layer", "13", "--gcode", std::string(1024, 'G')}) == 1);
     CHECK(add({"--layer", "1", "--gcode", "G1"}) == 1);
     CHECK(add({"--gcode", "G1"}) == 1);                                     // no target

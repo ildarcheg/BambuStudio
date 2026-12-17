@@ -156,10 +156,21 @@ TEST_CASE("plate.add-gcode: tracking carries the type; remove-gcode untracks",
     CHECK(s.added_pauses[2].type == CG::PausePrint);
     REQUIRE_NOTHROW(bambu_cli::recheck_added_pauses(s));
 
-    // remove-pause --all leaves the custom entries tracked.
+    // remove-pause --all untracks the pause only.
     run_step(s, 3, {{"op", "plate.remove-pause"}, {"plate", P1}, {"all", true}});
     REQUIRE(s.added_pauses.size() == 2);
     for (const auto& a : s.added_pauses) CHECK(a.type == CG::Custom);
+
+    // Untracking matches the type, not only the height. A pause can't be
+    // added on a custom item's layer, but a file can hold one there: put
+    // one beside the tracked custom item at z 2.6, then remove it.
+    s.model.plates_custom_gcodes[0].gcodes.push_back({r6(2.6), CG::PausePrint, 1, "", ""});
+    run_step(s, 31, {{"op", "plate.remove-pause"}, {"plate", P1}, {"z", {2.6}}});
+    REQUIRE(s.added_pauses.size() == 2);   // without the type match: 1
+    CHECK(s.added_pauses[0].z == r6(2.6));
+    CHECK(s.added_pauses[0].type == CG::Custom);
+    REQUIRE(items_of(s).size() == 2);      // the custom items remain
+    REQUIRE_NOTHROW(bambu_cli::recheck_added_pauses(s));
 
     run_step(s, 4, {{"op", R}, {"plate", P1}, {"layers", {13}}});
     REQUIRE(s.added_pauses.size() == 1);

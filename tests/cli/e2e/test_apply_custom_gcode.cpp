@@ -90,7 +90,7 @@ TEST_CASE("project apply plate.add-gcode: 'gcode' verbatim, 'gcode_file' relativ
         fresh_temp_path("_\xD0\xBC\xD0\xB0\xD0\xBD\xD0\xB8\xD1\x84\xD0\xB5\xD1\x81\xD1\x82")));
     fs::create_directories(dir);
     const std::string dir_u8 = boost::nowide::narrow(dir.wstring());
-    write_bytes(dir_u8 + "/bed-drop.gcode", "G91\r\nG1 Z100 F600\r\nM400 U1\r\n");
+    write_bytes(dir_u8 + "/bed-drop.gcode", "G91\r\nG1 F600\r\nG1 Z100\r\nG90\r\n");
     const std::string mf = dir_u8 + "/m.json";
     boost::nowide::ofstream(mf) << manifest({
         add_gcode({{"layers", {13}}, {"gcode", "M117 a\\nb\nG4 S1"}}),
@@ -108,7 +108,7 @@ TEST_CASE("project apply plate.add-gcode: 'gcode' verbatim, 'gcode_file' relativ
     CHECK(items[0].extra == "M117 a\\nb\nG4 S1");
     CHECK(items[1].type == CG::Custom);
     CHECK(items[1].print_z == Approx(4.0).margin(1e-9));
-    CHECK(items[1].extra == "G91\nG1 Z100 F600\nM400 U1");
+    CHECK(items[1].extra == "G91\nG1 F600\nG1 Z100\nG90");
 
     // remove-gcode takes it away again.
     const std::string mf2 = fresh_temp_path("_acg_rm.json");
@@ -131,6 +131,7 @@ TEST_CASE("project apply plate.add-gcode: errors carry the step and op",
         {add_gcode({{"layers", {13}}, {"gcode", "G1"}, {"gcode_file", "x"}}), 1, "usage_error"},
         {add_gcode({{"layers", {13}}, {"gcode", 1}}), 1, "usage_error"},
         {add_gcode({{"layers", {13}}, {"gcode", "; CHANGE_LAYER"}}), 1, "usage_error"},
+        {add_gcode({{"layers", {13}}, {"gcode", "G91\nG1 Z1 F600\nG90"}}), 1, "usage_error"},
         {add_gcode({{"layers", {13}}, {"gcode_file", "no-such-file.gcode"}}), 2,
          "file_not_found"},
         {add_gcode({{"layers", {51}}, {"gcode", "G1"}}), 7, "invalid_state"},

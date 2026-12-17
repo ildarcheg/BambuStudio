@@ -711,12 +711,13 @@ $cube = ("$pwd\tests\cli\fixtures\stls\cube.stl").Replace('\','\\')
 $recipe = @"
 ; bed-drop.gcode: lower the bed 100 mm, pause, raise it back
 G91
-G1 Z100 F600
+G1 F600
+G1 Z100
 G90
 M83
 M400 U1
 G91
-G1 Z-100 F600
+G1 Z-100
 G90
 M83
 "@
@@ -744,7 +745,7 @@ PowerShell 5.1 writes the recipe with a BOM, which the CLI drops).
 1  Plate 01 test  pauses: 1
     custom  z=2.6  layer=13  ok  "M117 layer 13 тест"
     pause  z=4  layer=20  ok
-    custom  z=10  layer=50  ok  "; bed-drop.gcode: lower the bed 100 mm, pause, raise it back" (+9 more lines)
+    custom  z=10  layer=50  ok  "; bed-drop.gcode: lower the bed 100 mm, pause, raise it back" (+10 more lines)
 ```
 (The first line is quoted as a JSON string. Non-ASCII text is printed as
 UTF-8; run `[Console]::OutputEncoding = [Text.Encoding]::UTF8` first if the
@@ -755,21 +756,24 @@ Bambu Studio, **Slice plate**. The vertical layer slider shows a custom
 G-code tick at layer **13** (height **2.60**), a pause tick at layer **20**
 (**4.00**) and a custom G-code tick at layer **50** (**10.00**); hovering a
 custom tick shows its text. Right-click the layer 50 tick, **Edit custom
-G-code**: the editor shows all ten lines of the recipe. Press **Cancel**.
+G-code**: the editor shows all eleven lines of the recipe. Press **Cancel**.
 The Z +100 / -100 travel adds no layers to the slider.
 
 **[BS layer-2 check] B: the text in the G-code.** Export the plate's G-code
 to `$root\plate1.gcode`, then:
 
 ```powershell
-Select-String -Path "$root\plate1.gcode" -Pattern ";CUSTOM_GCODE" -Context 10,11
+Select-String -Path "$root\plate1.gcode" -Pattern ";CUSTOM_GCODE" -Context 40,12
 ```
 
 **Expected:** two matches. Each is preceded, within the context, by its
 layer's change block (`; CHANGE_LAYER`, `; Z_HEIGHT: 2.6` and
-`; Z_HEIGHT: 10`) and followed directly by the item's text, verbatim:
-`M117 layer 13 тест` after the first, the ten recipe lines after the
-second, and none of that layer's extrusion before them.
+`; Z_HEIGHT: 10`; if the window doesn't reach it, widen the first number)
+and followed directly by the item's text: `M117 layer 13 тест` after the
+first, the recipe after the second, and none of that layer's extrusion
+before them. The recipe comes out verbatim, except that Bambu Studio's
+post-processor may drop the `G1 F600` line when that feedrate is already
+in force; `G1 Z100` and `G1 Z-100` must both be there.
 
 **[BS layer-2 check] C: the sliced plate counts the pause.** **Export plate
 sliced file** to `$root\sliced.gcode.3mf`, then:

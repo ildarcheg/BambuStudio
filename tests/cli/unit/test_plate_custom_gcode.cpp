@@ -18,6 +18,8 @@
 #include <libslic3r/CustomGCode.hpp>
 #include <libslic3r/Model.hpp>
 
+#include <boost/filesystem.hpp>
+#include <boost/nowide/convert.hpp>
 #include <boost/nowide/fstream.hpp>
 
 #include <cmath>
@@ -40,7 +42,7 @@ const double NaN = std::numeric_limits<double>::quiet_NaN();
 // The guide's bed-drop recipe (plan section 7), as a file would hold it.
 const std::string RECIPE =
     "; bed-drop.gcode: lower the bed 100 mm, pause, raise it back\n"
-    "G91\nG1 Z100 F600\nG90\nM83\nM400 U1\nG91\nG1 Z-100 F600\nG90\nM83\n";
+    "G91\nG1 F600\nG1 Z100\nG90\nM83\nM400 U1\nG91\nG1 Z-100\nG90\nM83\n";
 const std::string RECIPE_STORED = RECIPE.substr(0, RECIPE.size() - 1);
 
 double r6(double z) { return std::round(z * 1e6) / 1e6; }
@@ -153,7 +155,7 @@ TEST_CASE("resolve_custom_gcode: line ends and trailing whitespace",
     CHECK(resolve("a \t\n\n  ") == "a");
     CHECK(resolve("  G1 X1\n\nG1 X2") == "  G1 X1\n\nG1 X2");   // leading and inner kept
     CHECK(resolve(RECIPE) == RECIPE_STORED);
-    CHECK(RECIPE_STORED.size() == 119);
+    CHECK(RECIPE_STORED.size() == 117);
 }
 
 TEST_CASE("resolve_custom_gcode: both or neither source -> exit 1",
@@ -220,11 +222,11 @@ TEST_CASE("resolve_custom_gcode: the 1023-byte limit", "[unit][custom_gcode]") {
     CHECK(resolve(crlf).size() == 1021);
 }
 
-TEST_CASE("resolve_custom_gcode: G-code processor tags are refused",
+TEST_CASE("resolve_custom_gcode: lines the slicer reads as markers are refused",
           "[unit][custom_gcode]") {
     const std::string pre =
-        "the custom G-code has lines Bambu Studio's G-code processor reserves for its "
-        "own markers: ";
+        "the custom G-code has lines Bambu Studio's slicer reads as its own markers or "
+        "commands: ";
     pin(res("G1\n; CHANGE_LAYER\n; FEATURE: Outer wall"), 1,
         pre + "; CHANGE_LAYER, ; FEATURE: Outer wall");
     pin(res("; PAUSE_PRINTING"), 1, pre + "; PAUSE_PRINTING");
@@ -239,6 +241,69 @@ TEST_CASE("resolve_custom_gcode: G-code processor tags are refused",
     CHECK(resolve("G1 X1 ; CHANGE_LAYER") == "G1 X1 ; CHANGE_LAYER");
     CHECK(resolve(" ; CHANGE_LAYER") == " ; CHANGE_LAYER");
     CHECK(resolve("; my own comment") == "; my own comment");
+
+    // GCodeProcessor: CustomTags and its other markers.
+    pin(res("; FLUSH_START"), 1, pre + "; FLUSH_START");
+    pin(res("; SKIPTYPE: x"), 1, pre + "; SKIPTYPE: x");
+    pin(res("; FilamentChangeGCodeEnd"), 1, pre + "; FilamentChangeGCodeEnd");
+    pin(res("; Z_HEIGHT: 5"), 1, pre + "; Z_HEIGHT: 5");
+    pin(res("; start printing object, unique label id: 1"), 1,
+        pre + "; start printing object, unique label id: 1");
+    pin(res("; stop printing object"), 1, pre + "; stop printing object");
+    pin(res("; PA_LINE_CALIBRATION_START"), 1, pre + "; PA_LINE_CALIBRATION_START");
+    // ";V<code>" lines run as commands in the processor: this one would
+    // count a pause the printer never makes.
+    pin(res(";VM400 U1"), 1, pre + ";VM400 U1");
+    pin(res(";vG1 Z5"), 1, pre + ";vG1 Z5");
+    pin(res(";VT1"), 1, pre + ";VT1");
+    CHECK(resolve(";very slow") == ";very slow");
+    CHECK(resolve(";V") == ";V");
+    CHECK(resolve("; VM400") == "; VM400");
+    // GCodeEditor: its ";_" markers, object / cooling / slow-down comments,
+    // and the markers it finds anywhere in a line.
+    pin(res(";_EXTRUDE_END"), 1, pre + ";_EXTRUDE_END");
+    pin(res(";_my_note"), 1, pre + ";_my_note");
+    pin(res("; OBJECT_ID: x"), 1, pre + "; OBJECT_ID: x");
+    pin(res("; COOLING_NODE: 1"), 1, pre + "; COOLING_NODE: 1");
+    pin(res("; Slow Down Start"), 1, pre + "; Slow Down Start");
+    pin(res("G1 X1 F600 ;_EXTRUDE_SET_SPEED"), 1, pre + "G1 X1 F600 ;_EXTRUDE_SET_SPEED");
+    pin(res("G1 X1 ;_WIPE"), 1, pre + "G1 X1 ;_WIPE");
+    pin(res("M106 P2 S0 ;not reset fan"), 1, pre + "M106 P2 S0 ;not reset fan");
+    pin(res("M106 ;set fan changing filament"), 1, pre + "M106 ;set fan changing filament");
+    CHECK(resolve("; _ spaced") == "; _ spaced");
+    CHECK(resolve("G1 X1 ; slow down start") == "G1 X1 ; slow down start");
+    // Mixed kinds are listed in line order.
+    pin(res("G1\n;VM400\n; CHANGE_LAYER\n;_X"), 1, pre + ";VM400, ; CHANGE_LAYER, ;_X");
+}
+
+TEST_CASE("resolve_custom_gcode: relative moves with a feedrate are refused",
+          "[unit][custom_gcode]") {
+    const auto msg = [](int line, const std::string& text) {
+        return "the custom G-code has a relative move with a feedrate (line " +
+               std::to_string(line) + ": " + text +
+               "); Bambu Studio's G-code post-processor can drop such a line. Set the "
+               "feedrate on its own line first (G1 F600) and leave F off the moves";
+    };
+    pin(res("G91\nG1 Z100 F600\nG90"), 1, msg(2, "G1 Z100 F600"));
+    pin(res("G91\nG1 F600\nG1 Z100\nG1 X5 Y5 F1200\nG90"), 1, msg(4, "G1 X5 Y5 F1200"));
+    pin(res("G91\nG0 Z1 F600"), 1, msg(2, "G0 Z1 F600"));
+    pin(res("G91\nG2 X1 Y1 I1 J0 F600\nG90"), 1, msg(2, "G2 X1 Y1 I1 J0 F600"));
+    pin(res("  g91 ; relative\nG1 Z1 F600"), 1, msg(2, "G1 Z1 F600"));
+    pin(res("G90\nG91\nG1 Z1 F600 ; up"), 1, msg(3, "G1 Z1 F600 ; up"));
+    // The recipe's form passes: the feedrate on its own line, moves without F.
+    CHECK(resolve("G91\nG1 F600\nG1 Z100\nG90") == "G91\nG1 F600\nG1 Z100\nG90");
+    // Absolute moves keep their F: the post-processor only drops one that
+    // really goes nowhere.
+    CHECK(resolve("G1 Z100 F600") == "G1 Z100 F600");
+    CHECK(resolve("G91\nG90\nG1 Z5 F600") == "G91\nG90\nG1 Z5 F600");
+    // Only an axis and an F together are at risk; E moves are relative
+    // anyway (M83), and a comment's F is not a word.
+    CHECK(resolve("G91\nG1 E2 F300\nG90") == "G91\nG1 E2 F300\nG90");
+    CHECK(resolve("G91\nG1 Z1 ; F600\nG90") == "G91\nG1 Z1 ; F600\nG90");
+    // Lines the post-processor doesn't parse as moves pass, as it does.
+    CHECK(resolve("G91\nG1\tZ1 F600\nG90") == "G91\nG1\tZ1 F600\nG90");
+    CHECK(resolve("G91\ng1 Z1 F600\nG90") == "G91\ng1 Z1 F600\nG90");
+    CHECK(resolve(RECIPE) == RECIPE_STORED);
 }
 
 // ---------------------------------------------------------------------------
@@ -271,6 +336,18 @@ TEST_CASE("resolve_custom_gcode: file errors", "[unit][custom_gcode]") {
         "Studio's custom G-code editor");
     pin([&] { bambu_cli::resolve_custom_gcode(file_src(write_temp(""))); }, 1,
         "the custom G-code is empty");
+    // A directory: exit 2 on every platform (it would read as empty on POSIX).
+    const std::string dir = bambu_cli_test::fresh_temp_path("_gcode_dir");
+    boost::filesystem::create_directories(boost::filesystem::path(boost::nowide::widen(dir)));
+    pin([&] { bambu_cli::resolve_custom_gcode(file_src(dir)); }, 2,
+        "G-code file not found (a directory): " + dir);
+    // UTF-16, as Windows PowerShell 5.1's Out-File writes it.
+    const std::string u16le = write_temp(std::string("\xFF\xFEG\0" "1\0", 6));
+    pin([&] { bambu_cli::resolve_custom_gcode(file_src(u16le)); }, 1,
+        "G-code file " + u16le + " is UTF-16 text; save it as UTF-8");
+    const std::string u16be = write_temp(std::string("\xFE\xFF\0G\0" "1", 6));
+    pin([&] { bambu_cli::resolve_custom_gcode(file_src(u16be)); }, 1,
+        "G-code file " + u16be + " is UTF-16 text; save it as UTF-8");
 }
 
 // ---------------------------------------------------------------------------
@@ -296,7 +373,7 @@ TEST_CASE("summarize_gcode_text: first line and the lines after it",
     };
     CHECK(sum("M117 x") == std::make_pair(std::string("M117 x"), 0));
     CHECK(sum("") == std::make_pair(std::string(), 0));
-    CHECK(sum(RECIPE) == std::make_pair(RECIPE.substr(0, RECIPE.find('\n')), 9));
+    CHECK(sum(RECIPE) == std::make_pair(RECIPE.substr(0, RECIPE.find('\n')), 10));
     CHECK(sum("a\r\nb\rc\n\n") == std::make_pair(std::string("a"), 2));
     CHECK(sum("a\r\n\r\n") == std::make_pair(std::string("a"), 0));
     CHECK(sum("\n\nx") == std::make_pair(std::string(), 2));

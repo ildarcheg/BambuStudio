@@ -409,3 +409,31 @@ reserved tag. `GCodeProcessor::ReservedTags` start with a space (`" CHANGE_LAYER
 the processor only matches a line that starts with `;` followed by the tag, so
 `;CHANGE_LAYER` and ` ; CHANGE_LAYER` (indented) are harmless and pass. The tests use
 `; CHANGE_LAYER`, and pin that the other two pass.
+
+Review of the implementation (2026-12-16, independent subagent on `4f6955166`). It
+found no code bugs and three real problems, fixed in the follow-up commit:
+- **Section 1 "Emission ... verbatim" was wrong.** Every layer's G-code, the custom
+  block included, passes through `GCodeEditor` (GCodeEditor.cpp `parse_layer_gcode` /
+  `write_layer_gcode`). It reads every `G0`-`G3` line as an absolute move, removes an F
+  word that repeats the feedrate already set, and drops the whole line when its
+  absolute-read length is 0 (write_layer_gcode, ~lines 619-626). So the section 7
+  recipe's `G1 Z100 F600` would vanish whenever the nozzle sits at Z 100 with F600 set,
+  and `G1 Z-100` would then drive the print into the nozzle. The recipe now sets the
+  feedrate on its own line (`G1 F600`) and its moves carry no F; a move without F is
+  never touched. The CLI refuses a `G0`-`G3` line with an X/Y/Z word and an F word
+  after `G91` (exit 1).
+- **The marker check was narrower than "the processor's tags".** It also refuses
+  `CustomTags`, `; Z_HEIGHT:`, the object-label and PA-calibration markers,
+  `;V<G/M/T code>` lines (which the processor runs as commands: `;VM400 U1` counts a
+  pause the printer never makes) and GCodeEditor's own markers (`;_...`,
+  `; OBJECT_ID: `, `; COOLING_NODE: `, `; Slow Down Start/End`, and the markers it finds
+  anywhere in a line). The message now says "lines Bambu Studio's slicer reads as its own
+  markers or commands".
+- **reference.md overstated the re-check message** ("says custom G-code"): the top-layer
+  and no-printable-instance messages don't name the item type. Reworded.
+- Smaller: a UTF-16 `--gcode-file` is refused with "save it as UTF-8"; a folder is exit 2
+  (it read as empty on POSIX); a real typed-untracking test (a file-held pause beside a
+  tracked custom item); Step 26's G-code search window widened.
+- Section 4's check order holds for the command line. In a manifest, field errors
+  (both or neither of `gcode` / `gcode_file`) come before value errors such as a
+  repeated layer, as for every op; both are exit 1. Documented rather than changed.

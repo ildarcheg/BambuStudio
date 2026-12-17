@@ -533,9 +533,10 @@ otherwise).
   `$'...'`, PowerShell `` `n ``) work too. A lone `\` at the end is exit 1;
   `config set` gives exit 4 for the same value, because there it's a setting.
 - `--gcode-file <path>`: the file is used as it is, with no escapes. A
-  leading UTF-8 byte-order mark is dropped. A missing or unreadable file is
-  exit 2; a file over 64 KiB is exit 1 (a whole sliced G-code file given by
-  mistake).
+  leading UTF-8 byte-order mark is dropped. A missing or unreadable file, or
+  a folder, is exit 2. A file over 64 KiB (a whole sliced G-code file given
+  by mistake) is exit 1, and so is a UTF-16 file (what Windows PowerShell
+  5.1's `Out-File` and `>` write): save it as UTF-8.
 - Then CRLF and CR become LF, and trailing spaces, tabs and blank lines are
   removed (the slicer adds its own newline).
 - Refused with exit 1, first match wins:
@@ -545,13 +546,31 @@ otherwise).
   - a control character other than tab and newline;
   - more than **1023 bytes**: Bambu Studio's custom G-code editor holds no
     more and cuts longer text when the item is edited there;
-  - a line that starts with one of the markers Bambu Studio's G-code
-    processor reserves, such as `; CHANGE_LAYER`, `; FEATURE: ` or
-    `; PAUSE_PRINTING` (up to five are named). They would corrupt the
-    preview and the time estimate. A comment like `; lower the bed` is fine.
+  - lines the slicer reads as its own markers or commands (up to five are
+    named): a comment line starting with one of the G-code processor's
+    tags, such as `; CHANGE_LAYER`, `; FEATURE: `, `; PAUSE_PRINTING`,
+    `; Z_HEIGHT:` or `; FLUSH_START`; a `;V` line with a G, M or T code,
+    such as `;VM400 U1`, which the processor runs as a command (it would
+    count a pause the printer never makes); and the G-code post-processor's
+    markers: comment lines starting with `;_`, `; OBJECT_ID: `,
+    `; COOLING_NODE: ` or `; Slow Down Start`/`End`, and `;_EXTRUDE_SET_SPEED`,
+    `;_EXTERNAL_PERIMETER`, `;_WIPE` or the fan markers anywhere in a line.
+    They would corrupt the preview, the time estimate or the moves. A
+    comment like `; lower the bed`, or `;CHANGE_LAYER` with no space, is
+    fine;
+  - after `G91`, a `G0`-`G3` move that has an X, Y or Z word **and** an
+    `F` word, such as `G1 Z100 F600`. The slicer's G-code post-processor
+    reads every move as absolute and drops a move whose feedrate is
+    already set when, read that way, it goes nowhere: `G1 Z100 F600`
+    vanishes if the nozzle happens to be at Z 100 with F600 set, and its
+    `G1 Z-100` partner then drives the print into the nozzle. Set the
+    feedrate on its own line (`G1 F600`) and leave `F` off the moves.
 - Nothing else about the G-code is checked: the CLI doesn't know your
-  printer or what you mean. The text reaches the printer **as written**:
-  placeholders such as `{layer_z}` are not expanded.
+  printer or what you mean. Bambu Studio doesn't expand placeholders in the
+  text (`{layer_z}` reaches the printer as written). Its G-code
+  post-processor still edits `G0`-`G3` lines: it removes an `F` word that
+  repeats the current feedrate, and drops a `G1 F...` line that sets a
+  feedrate already in force. Both leave the printer doing the same thing.
 
 #### plate add-gcode
 
@@ -571,7 +590,7 @@ with three differences:
 | 7 | Another kind of per-layer item already on that layer, pauses included. Bambu Studio allows one item per layer (its own "Add custom G-code" silently replaces the item there; the CLI refuses). |
 
 - Text: `custom G-code added to plate '<name>': layer 50 (z 10) -> <file>`.
-- JSON `data`: `{"plate": "P", "custom_gcodes": [{"layer": 50, "z": 10.0}], "line_count": 10}`,
+- JSON `data`: `{"plate": "P", "custom_gcodes": [{"layer": 50, "z": 10.0}], "line_count": 11}`,
   sorted by height. `layer` is `null` without a regular grid; `line_count`
   is the number of lines of the stored text.
 
@@ -847,6 +866,10 @@ A UTF-8 JSON file:
   - Breaking any of these, or giving none of `layers`, `z` and `all`, is
     exit 1. The values themselves are checked as for the commands; a
     missing `gcode_file` is exit 2.
+  - As for every op, these field errors come before the value checks.
+    So a step with both `gcode` and `gcode_file` and a repeated layer
+    reports the two text fields, where the command line reports the
+    repeated layer first. Both are exit 1.
 
 **Pause re-check:** after the last step, and before saving (on `--dry-run`
 too), every pause that a `plate.add-pause` step of this run added and that
@@ -854,8 +877,9 @@ is still there is checked again against the final project: print sequence,
 spiral mode, `machine_pause_gcode`, a printable object on the plate, on a
 layer top with a regular grid (above the first layer's top without one),
 and not above the top layer. Custom G-code that a `plate.add-gcode` step
-added is checked the same way, without `machine_pause_gcode`, and a
-failure names `plate.add-gcode` and says `custom G-code`. A pause added while the plate had a regular
+added is checked the same way, without `machine_pause_gcode`. Its
+failures name the step and `plate.add-gcode`; messages that name the item
+call it `custom G-code`. A pause added while the plate had a regular
 grid (by `layers` or by `z`) also fails if the plate has lost it since,
 for instance through a raft or an object's own layer height: the object
 layers have moved under the stored height (`... layer mapping changed

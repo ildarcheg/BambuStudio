@@ -52,7 +52,7 @@ TEST_CASE("roundtrip: custom G-code text survives two saves byte for byte",
         "G1\tZ100 F600\n"
         "; \xD0\xBF\xD0\xB0\xD1\x83\xD0\xB7\xD0\xB0 \xE6\x9A\x82\xE5\x81\x9C\n"
         "M400 U1\n"
-        "G1 Z-100 F600\n"
+        "G1 Z-100\n"
         "G90";
     bambu_cli::CustomGCodeSource src;
     src.text = text;

@@ -420,14 +420,16 @@ struct CustomGCodeSource {
 
 // The text a custom G-code item stores. Both or neither source ->
 // std::invalid_argument; a trailing lone backslash under <unescape> ->
-// std::invalid_argument. A file that cannot be opened or read ->
-// FileNotFoundError (exit 2); one over 64 KiB -> std::invalid_argument; a
-// leading UTF-8 BOM is dropped. Then CRLF and CR become LF and trailing
-// spaces, tabs and LFs are removed. Refused (std::invalid_argument, exit 1),
-// first match wins: empty text; invalid UTF-8 (strict), U+FFFE or U+FFFF; a
-// C0 control other than tab and LF; more than kMaxCustomGCodeBytes; a line
-// starting with a G-code processor tag (GCodeProcessor::ReservedTags, up to
-// five named).
+// std::invalid_argument. A file that cannot be opened or read, or is a
+// directory -> FileNotFoundError (exit 2); one over 64 KiB or starting with
+// a UTF-16 BOM -> std::invalid_argument; a leading UTF-8 BOM is dropped.
+// Then CRLF and CR become LF and trailing spaces, tabs and LFs are
+// removed. Refused (std::invalid_argument, exit 1), first match wins:
+// empty text; invalid UTF-8 (strict), U+FFFE or U+FFFF; a C0 control other
+// than tab and LF; more than kMaxCustomGCodeBytes; lines
+// the slicer reads as its own markers or commands (GCodeProcessor tags and
+// ";V" commands, GCodeEditor markers; up to five named); a G0-G3 move with
+// an axis and an F word after G91, which GCodeEditor can drop.
 std::string resolve_custom_gcode(const CustomGCodeSource& src);
 
 // <s> with every invalid UTF-8 sequence (maximal subpart) replaced by

@@ -1818,3 +1818,46 @@ as documented; `remove-gcode --layer 13` then `--all` left no items.
 
 Still to do: GUI sign-off (Step 26, with 0.3.0's open checks B and C),
 the printer test of the recipe, the macOS build and test, then deploy.
+
+## 2026-12-16: custom G-code review fixes (bambu-cli 0.4.0, not deployed)
+
+An independent review of `4f6955166` found no code bugs, and confirmed that
+the refactor left the pause commands unchanged: about 40 pause scenarios
+gave byte-identical output from the 0.3.0 and 0.4.0 binaries. Fixed, with
+details in the plan's review note:
+
+- **The recipe could crash a print.** Every layer's G-code passes through
+  `GCodeEditor`, which reads moves as absolute and drops a move with an
+  already-set feedrate whose absolute-read length is 0. So the recipe's
+  `G1 Z100 F600` vanished whenever the nozzle sat at Z 100 with F600 set,
+  and `G1 Z-100` then drove the print into the nozzle.
+  - The recipe now sets `G1 F600` on its own line and its moves carry no
+    F. It is 11 lines.
+  - `add-gcode` refuses a `G0`-`G3` move with an X/Y/Z word and an F word
+    after `G91` (exit 1).
+  - The docs no longer say the text reaches the printer "as written".
+- **The marker check was too narrow.** It now also refuses:
+  - `CustomTags`, `; Z_HEIGHT:`, and the object-label and PA-calibration
+    markers;
+  - `;V<code>` lines, which the processor runs as commands;
+  - GCodeEditor's own markers.
+  - The commit message of `4f6955166` and the entry above claimed the
+    wider check before this fix.
+- `reference.md` no longer claims every re-check failure says
+  "custom G-code".
+- Smaller fixes:
+  - a UTF-16 `--gcode-file` is exit 1 ("save it as UTF-8");
+  - a folder given as `--gcode-file` is exit 2;
+  - the typed-untracking test now fails without the type match;
+  - Step 26's G-code search window is wider;
+  - the manifest's field-before-value check order is documented.
+
+Verification (Windows, `build_v20902`):
+- Build exit 0, no `LNK4088`.
+- `cli_tests --order rand --warn NoAssertions`: **633 cases / 6665
+  assertions, all green**.
+- Binary smoke:
+  - the new recipe is added (`line_count` 11);
+  - the old `G1 Z100 F600` form, `;VM400 U1` and a PowerShell `Out-File`
+    file are exit 1;
+  - a folder is exit 2.
