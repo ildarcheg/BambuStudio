@@ -436,7 +436,12 @@ TEST_CASE("add_pauses: a raft raises the non-grid top", "[unit][pause]") {
                         Catch::Contains("above the top") &&
                         Catch::Contains("(height 10.9 mm)"));
     REQUIRE_NOTHROW(bambu_cli::check_pause_z(s, 0, 10.6));
-    for (const auto& i : bambu_cli::list_pauses(s, P1)[0].items)
+    // Keep the list alive: ranging over list_pauses(...)[0].items directly
+    // reads a destroyed vector in C++17 (the temporary dies before the loop).
+    const auto listed = bambu_cli::list_pauses(s, P1);
+    REQUIRE(listed.size() == 1);
+    REQUIRE(listed[0].items.size() == 3);
+    for (const auto& i : listed[0].items)
         CHECK(i.status == "layer_unknown");
 }
 

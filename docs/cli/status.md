@@ -1954,3 +1954,24 @@ Closes the "Mac build and test of 0.4.0 still to do" above.
     `type="4"` layer with the recipe in both `extra` and `gcode`.
 - The Bambu Studio checks of Step 26 (A to D) and the printer test were
   not run on the Mac.
+
+## 2026-12-17: test fix, dangling list in a raft pause test (macOS)
+
+Fixes the `-Wdangling-gsl` warning recorded in the entry above.
+`tests/cli/unit/test_plate_pauses.cpp`, test case "add_pauses: a raft
+raises the non-grid top", ranged over
+`bambu_cli::list_pauses(s, P1)[0].items`. In C++17 the returned vector
+is destroyed before the loop starts, so the loop read freed memory.
+- The list now lives in a local, and the test requires one plate with 3
+  items before checking each item's status.
+- **The old loop checked nothing.** The suite went from 6665 to 6675
+  assertions: 4 are the new `REQUIRE`s, and the other 6 are the loop's
+  `CHECK`s (3 items in each of the 2 sections), which never ran before.
+  Windows reported the same 6665, so the loop was empty there too.
+
+Verification (Mac, `build/arm64`): build exit 0, the warning is gone;
+`cli_tests --order rand --warn NoAssertions` **633 cases / 6675
+assertions, all green**. Windows has not run it yet: expect 633 / 6675
+there. Until it has, `CLAUDE.md`'s "Last green" stays at 633 / 6665.
+No product change: `bambu-cli` was not rebuilt and the deployed 0.4.0
+stands.
