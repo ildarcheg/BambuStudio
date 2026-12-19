@@ -2050,3 +2050,23 @@ Deployed at the owner's request, before the Bambu Studio window checks
 
 Still to do: Step 27's window checks, and the Mac build and test (expect
 649 cases).
+
+## 2026-12-18: Designer check passed, two corrections to the 0.5.0 docs
+
+The owner opened test projects built with the installed 0.5.0 in Bambu Studio
+on the Mac. The Project tab first came up empty, then showed "Jane & Co" under
+the title once the project had a title and a description. So Step 27's Designer
+check is signed off. The picture check is still open. No code change.
+
+Two things the docs had wrong or missing:
+- **The Project tab needs a title and a description.** Its page
+  (`resources/web/model_new/index.js`) switches to "Please add the project
+  information" when either is empty, which hides the designer. Confirmed by
+  running that page in a browser with neither, one and both.
+- **A `set-thumbnail` picture doesn't survive a save in the window.**
+  `Plater::export_3mf` redraws all pictures of every plate, and Preview's plate
+  list does the same before it is shown. Step 27 had expected the list to show
+  the picture. This is read from the 02.09.02.62 source, not yet seen in the
+  window. Bambu Studio's command line keeps the picture, as tested before.
+
+`reference.md`, the guide and Step 27 now say so.

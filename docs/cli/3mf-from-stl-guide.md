@@ -384,6 +384,8 @@ comes after layer 49.
 * **Project info:**
   `bambu-cli project info set <out>.3mf --title "…" --description "…" --license "…" --copyright "…" --designer "…" --cover <image>`
   (`--designer` needs `0.5.0`)
+  * **Always set a title and a description.** Bambu Studio's Project tab
+    hides all of this, the designer included, when either is missing.
 * **Profile:**
   `bambu-cli project profile set <out>.3mf --title "…" --description "…" --cover <image>`
 * **Covers** must be PNG or JPEG. `--cover` also stores the image in Model
@@ -438,7 +440,10 @@ the same either way. There are three ways to get real pictures:
 * **Supply your own:** `bambu-cli plate set-thumbnail <out>.3mf --plate <name>
   --file <png>`, or a `plate.set-thumbnail` step in the manifest, after the
   plate's last object step. Use a 512x512 PNG.
-  Bambu Studio's command then leaves that plate's picture alone.
+  * Bambu Studio's command then leaves that plate's picture alone.
+  * Its window doesn't: every save there replaces your picture with Bambu
+    Studio's own drawing, and Preview's plate list never shows yours. Use
+    your own picture for programs that read the 3MF file.
 
 ## Verify every build
 
@@ -707,6 +712,7 @@ def set_metadata(out, title="", description="", license="", copyright="",
                  cover=None, gallery=(), designer="") -> None:
     """Project tab info. Missing images are skipped with a warning.
 
+    Bambu Studio shows none of it without both a title and a description.
     `designer` needs bambu-cli 0.5.0."""
     args = []
     for flag, value in (("--title", title), ("--description", description),

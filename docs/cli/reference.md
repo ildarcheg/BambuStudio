@@ -203,7 +203,9 @@ settings and Project tab. An existing `<out.3mf>` is replaced.
 
 ### project info
 
-The Project tab's model information.
+The Project tab's model information. Bambu Studio 2.9 shows it only when
+the project has **both a title and a description**. Without either one, the tab
+says "Please add the project information" and hides every other field.
 
 ```
 bambu-cli project info show  <file.3mf>
@@ -223,9 +225,9 @@ bambu-cli project info clear <file.3mf> [-o <out>] --field <f1,f2,...>
   - `--description` is stored as given. Bambu Studio renders it as
     sanitised HTML (`<p>`, `<ul><li>`, `<b>` and similar). Write a literal
     `&` as `&amp;`.
-  - `--designer` is the Designer name in the Project tab. Setting it also
-    empties the stored designer account id, as Bambu Studio does: the id
-    belongs to the previous name.
+  - `--designer` is the Designer name, which the Project tab shows under the
+    title. Setting it also empties the stored designer account id, as Bambu
+    Studio does: the id belongs to the previous name.
   - `--cover <image>` copies a PNG or JPEG into Model Pictures under its own
     file name and makes it the cover. Any other format fails with exit 4,
     and a missing file also exits 4.
@@ -397,6 +399,10 @@ the project.
   stay if they still show the plate, and go if they don't.
 - Set it **after** the last change to the plate's parts. A later change drops
   it like any other picture.
+- It lasts until someone saves the project in the Bambu Studio window, which
+  redraws every plate's pictures on each save. Preview's plate list shows
+  Bambu Studio's own drawing too, not yours. Bambu Studio's command line
+  keeps yours.
 - Text: `thumbnail set on plate '<name>': 512x512 -> <file>`
 - JSON `data`: `{"plate": "<name>", "width": 512, "height": 512}`
 

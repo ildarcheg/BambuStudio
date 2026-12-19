@@ -844,29 +844,40 @@ Set-Content "$root\m.json" @"
 ]}
 "@
 & $cli project apply "$pwd\tests\cli\fixtures\reference.3mf" --manifest "$root\m.json" --output "$root\a.3mf"
-& $cli project info set "$root\a.3mf" --designer "Jane & Co"
+& $cli project info set "$root\a.3mf" --title "Cube and cone" --description "Step 27" --designer "Jane & Co"
 Start-Process -Wait $bs "--datadir `"$root\data`" --outputdir `"$root`" --export-3mf b.3mf `"$root\a.3mf`""
 & $cli project info show "$root\b.3mf"
+tar -xf "$root\b.3mf" -C $root Metadata/plate_1.png Metadata/plate_2.png
 ```
 
-**Expected:** every command succeeds, and the last one prints
-`designer: Jane & Co`.
+**Expected:** every command succeeds, and `project info show` prints
+`designer: Jane & Co`. `$root\Metadata\plate_1.png` is the cube, and
+`plate_2.png` is the white picture with a red "TOP" in its **upper left**, the
+right way up.
 
-**[BS check] A.** Open `$root\b.3mf`. In the plate list, plate A shows the cube
-and plate B shows the white picture with a red "TOP" in its **upper left**,
-the right way up. The Project tab shows the designer "Jane & Co".
+The "TOP" picture can only be checked in the file. The window redraws every
+plate's picture for Preview's plate list and again on every save, so it
+never shows there. The Project tab needs the title and the description:
+without both, it hides the designer too.
 
-**[BS check] B.** Close it, then run:
+**[BS check] A (Designer).** Open `$root\b.3mf`. The Project tab shows "Jane & Co"
+under the title "Cube and cone".
+
+[x] signed off 2026-12-18, Bambu Studio on the Mac
+
+**[BS check] B (pictures).** In Preview, the plate list shows the cube on plate
+A and the cone on plate B. Close it, then run:
 
 ```powershell
 & $cli object remove "$root\b.3mf" --name cube --output "$root\c.3mf"
 & $cli object add "$root\c.3mf" --plate A --stl "$stl/cylinder.stl" --name cyl
 ```
 
-Open `$root\c.3mf`. It opens without a warning, and plate A never shows the
-cube's picture. Save it, reopen it: plate A shows the cylinder.
+Open `$root\c.3mf`. It opens without a warning. In Preview, plate A shows the
+cylinder, never the cube. Save it: `Metadata/plate_1.png` in the file is now
+the cylinder, and so is the picture in the home screen's recent files.
 
-[ ] open-and-verify in Bambu Studio -- not yet signed off
+[ ] open-and-verify in Bambu Studio -- check B not yet signed off
 
 ---
 

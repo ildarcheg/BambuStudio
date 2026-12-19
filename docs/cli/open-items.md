@@ -55,10 +55,11 @@ auto memory.
   `docs/superpowers/plans/2026-12-16-plate-custom-gcode-at-layer.md`,
   steps 9 and 10.
 
-- **`bambu-cli 0.5.0` plate pictures and Designer (2026-12-18): not signed
-  off.** `manual-test.md` Step 27 (the pictures and the Designer field as
-  the Bambu Studio window shows them) has not been run. The same file went
-  through Bambu Studio's command line on Windows; see `status.md`.
+- **`bambu-cli 0.5.0` plate pictures and Designer (2026-12-18): partly
+  signed off.** `manual-test.md` Step 27 check A (the Designer in the Project
+  tab) passed in Bambu Studio on the Mac on 2026-12-18. Still open: check B,
+  the plate pictures as the window shows them. The same file went through
+  Bambu Studio's command line on Windows; see `status.md`.
 
 ## Deployment
 
