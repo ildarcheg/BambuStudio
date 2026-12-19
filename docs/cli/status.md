@@ -2031,3 +2031,22 @@ Verification (Windows, `build_v20902`): build exit 0, no `LNK4088`.
   checks are open. The guide's `bambu3mf.py`, with the new `designer`
   argument, built a three-plate project.
 - macOS: not built or run yet.
+
+## 2026-12-18: bambu-cli 0.5.0 deployed and pushed (Windows)
+
+Deployed at the owner's request, before the Bambu Studio window checks
+(`manual-test.md` Step 27) and the macOS build.
+- The feature commit is `f94b55e6b`. `origin/master` had not moved since
+  `ee2f3dbad`, so it goes up as a plain fast-forward: no merge, no forced
+  push, no archive tag.
+- `bambu-cli-bin` was backed up to `bambu-cli-bin.0.4.0`.
+- Then `cmake --install build_v20902 --component bambu-cli`: exit 0, 13
+  files, 17.4 MB. Only `bambu-cli.exe` changed. It is the build that ran
+  the 649 / 8099 suite.
+- With only `System32` on `PATH`, the installed copy prints
+  `bambu-cli 0.5.0`. On a scratch project drawn by Bambu Studio it removed
+  the first plate (the next plate kept its own pictures), set a plate
+  picture and the designer, and refused a damaged PNG with exit 4.
+
+Still to do: Step 27's window checks, and the Mac build and test (expect
+649 cases).
