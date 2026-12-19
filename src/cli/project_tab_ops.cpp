@@ -101,7 +101,7 @@ static void validate_fields(const std::vector<std::string>& fields,
 // ============================================================
 
 std::set<std::string> allowed_info_fields() {
-    return {"title", "description", "license", "copyright", "cover"};
+    return {"title", "description", "license", "copyright", "cover", "designer"};
 }
 
 InfoView info_show(const ProjectState& state) {
@@ -115,6 +115,8 @@ InfoView info_show(const ProjectState& state) {
         v.cover       = mi->cover_file;
         v.origin      = mi->origin;
     }
+    if (state.model.design_info)
+        v.designer = state.model.design_info->Designer;
     return v;
 }
 
@@ -124,6 +126,7 @@ std::string info_set(ProjectState& state, const InfoSetParams& p) {
     if (p.description) mi.description = *p.description;
     if (p.license)     mi.license     = *p.license;
     if (p.copyright)   mi.copyright   = *p.copyright;
+    if (p.designer)    state.model.SetDesigner(*p.designer, "");
     // Mutual exclusion + name sanitization are enforced by the CLI layer
     // (commands/project_tab.cpp). If both are set, cover_path wins.
     if (p.cover_path) {
@@ -148,6 +151,7 @@ std::string info_clear(ProjectState& state, const std::vector<std::string>& fiel
         else if (f == "license")     { mi.license     = ""; ++n; }
         else if (f == "copyright")   { mi.copyright   = ""; ++n; }
         else if (f == "cover")       { mi.cover_file  = ""; ++n; }
+        else if (f == "designer")    { state.model.SetDesigner("", ""); ++n; }
     }
     return "cleared " + std::to_string(n) + " field(s)";
 }

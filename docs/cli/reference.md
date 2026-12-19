@@ -1,9 +1,10 @@
 # bambu-cli command reference
 
 Every command, option, output and exit code of `bambu-cli`, for any project
-that uses it. This page describes `bambu-cli 0.4.0`. The custom G-code
-commands (`add-gcode`, `remove-gcode`, the two manifest ops and the
-`list-pauses` `gcode` field) were checked against that binary on
+that uses it. This page describes `bambu-cli 0.5.0`. `set-thumbnail`, the
+plate picture rules and `--designer` were checked against that binary on
+2026-12-18; the custom G-code commands (`add-gcode`, `remove-gcode`, the
+two manifest ops and the `list-pauses` `gcode` field) against 0.4.0 on
 2026-12-16; the pause commands, `inspect`'s `pause_count` and the custom
 G-code key refusals against 0.3.0 on 2026-12-11; everything else against
 0.2.0 on 2026-12-04, and is unchanged.
@@ -22,7 +23,8 @@ lookup table behind it.
 - [inspect](#inspect)
 - [project](#project): `init`, `info`, `profile`, `aux`, `apply`
 - [plate](#plate): `add`, `remove`, `rename`, `list`, `center`,
-  `drop-to-bed`, `arrange`, `auto-orient`; [pauses](#plate-pauses):
+  `drop-to-bed`, `arrange`, `auto-orient`;
+  [pictures](#plate-pictures): `set-thumbnail`; [pauses](#plate-pauses):
   `add-pause`, `remove-pause`, `list-pauses`;
   [custom G-code](#plate-custom-g-code): `add-gcode`, `remove-gcode`
 - [object](#object): `add`, `list`, `remove`, `set-filament`,
@@ -161,9 +163,9 @@ Judge success by the exit code. In `--verbose` mode, some log lines say
 |---|---|---|
 | 0 | `ok` | Success. |
 | 1 | `usage_error` | Bad command line, or a bad manifest: unknown op or field, wrong JSON type, unsupported version. Also a filament slot out of range, an unknown aux folder, `--cover` given with `--cover-name`, a pause or custom G-code layer or height that can't be used (layer below 2, not a layer top, two on one layer), or custom G-code text the CLI refuses (see [Plate custom G-code](#plate-custom-g-code)). |
-| 2 | `file_not_found` | Input `.3mf`, manifest, STL, aux source or `--gcode-file` file missing. |
+| 2 | `file_not_found` | Input `.3mf`, manifest, STL, aux source, `--gcode-file` or `set-thumbnail` file missing. |
 | 3 | `parse_failure` | Input is not a readable `.3mf`, or the manifest is not valid JSON. |
-| 4 | `bad_config` | Unknown setting key or invalid value, a system-managed key, a cover that isn't PNG/JPEG, an invalid aux name, or a field that can't be cleared. |
+| 4 | `bad_config` | Unknown setting key or invalid value, a system-managed key, a cover that isn't PNG/JPEG, a plate thumbnail that isn't a usable PNG, an invalid aux name, or a field that can't be cleared. |
 | 5 | `duplicate_name` | Plate name already used, or a merge target part name already used. Also an aux file name already used by different content without `--force`, or a pause (or custom G-code) already on that layer. |
 | 6 | `unknown_reference` | Plate, object, part, aux entry or set key not found, or nothing where `remove-pause` or `remove-gcode` looked. |
 | 7 | `invalid_state` | The operation can't apply in the current state: a plate that isn't empty, a mesh that won't split, parts that can't merge, an orientation failure, a pause or custom G-code the plate can't take (see [Plate pauses](#plate-pauses)), or a pause G-code key that pauses still need. |
@@ -207,18 +209,23 @@ The Project tab's model information.
 bambu-cli project info show  <file.3mf>
 bambu-cli project info set   <file.3mf> [-o <out>] [--title T] [--description D]
                                         [--license L] [--copyright C]
+                                        [--designer NAME]
                                         [--cover <image> | --cover-name <name>]
 bambu-cli project info clear <file.3mf> [-o <out>] --field <f1,f2,...>
 ```
 
 - **`show`**
-  - Prints `title`, `description`, `license`, `copyright`, `cover` and
-    `origin`, one `field: value` per line, with `(empty)` for empty fields.
-  - JSON `data` holds the same six keys as strings.
+  - Prints `title`, `description`, `license`, `copyright`, `cover`,
+    `origin` and `designer`, one `field: value` per line, with `(empty)`
+    for empty fields.
+  - JSON `data` holds the same seven keys as strings.
 - **`set`** changes only the fields you pass.
   - `--description` is stored as given. Bambu Studio renders it as
     sanitised HTML (`<p>`, `<ul><li>`, `<b>` and similar). Write a literal
     `&` as `&amp;`.
+  - `--designer` is the Designer name in the Project tab. Setting it also
+    empties the stored designer account id, as Bambu Studio does: the id
+    belongs to the previous name.
   - `--cover <image>` copies a PNG or JPEG into Model Pictures under its own
     file name and makes it the cover. Any other format fails with exit 4,
     and a missing file also exits 4.
@@ -226,8 +233,8 @@ bambu-cli project info clear <file.3mf> [-o <out>] --field <f1,f2,...>
     A name that isn't there exits 6.
   - Text: `applied info edits`
 - **`clear`** empties fields.
-  - Allowed: `title`, `description`, `license`, `copyright`, `cover`. Any
-    other name exits 4. `origin` is read-only.
+  - Allowed: `title`, `description`, `license`, `copyright`, `cover`,
+    `designer`. Any other name exits 4. `origin` is read-only.
   - Clearing `cover` leaves the image in Model Pictures.
   - Text: `cleared <n> field(s)`
 
@@ -349,7 +356,70 @@ An empty plate is a no-op for `center`, `drop-to-bed`, `arrange` and
 
 `plate remove` also moves the later plates' pauses (and any other per-layer
 G-code items) up with their plates, so each keeps its own. Bambu Studio's
-own plate delete does not.
+own plate delete does not. Their pictures move with them too.
+
+### Plate pictures
+
+```
+bambu-cli plate set-thumbnail <in.3mf> --plate <name> --file <png> [--output <out>]
+```
+
+Bambu Studio stores up to five pictures per plate: the plate picture and a
+small copy (`Metadata/plate_N.png`, `plate_N_small.png`), an unlit one
+(`plate_no_light_N.png`), a top view (`top_N.png`) and a part-picking map
+(`pick_N.png`). `bambu-cli` doesn't draw them. It does this:
+
+- **Keeps them, unchanged, while they still show the plate.** Renaming a
+  plate, adding other plates, print settings, pauses and custom G-code
+  don't affect them.
+- **Drops all of a plate's pictures once the plate looks different:** a part
+  was added, removed, replaced, moved, turned, split or merged, or its
+  filament colour changed. Other plates keep theirs. An operation that
+  changes nothing (centring a centred part) drops nothing.
+- **A plate without pictures** gets a plain gray 128x128 `plate_N.png`, which
+  the file format needs, and no picture entries in
+  `Metadata/model_settings.config`. A new plate starts like that, and so
+  does one whose stored picture can't be read. Bambu Studio draws the
+  missing pictures when it saves the project. Its command line can do the
+  same without opening a window: see the guide's
+  [Plate pictures](3mf-from-stl-guide.md#plate-pictures).
+
+**`set-thumbnail`** uses your own PNG as the plate picture, and Bambu
+Studio's small copy is made from it. On the first plate it is also the
+picture of the file itself, unless Bambu Studio has saved a cover picture in
+the project.
+
+- The PNG must be square, with a side that is a multiple of 128 and at most
+  8192 pixels. 512x512 is the size Bambu Studio uses. Any colour type works,
+  with or without transparency. The picture is stored as given, without
+  scaling.
+- It replaces the plate picture only. The unlit, top and picking pictures
+  stay if they still show the plate, and go if they don't.
+- Set it **after** the last change to the plate's parts. A later change drops
+  it like any other picture.
+- Text: `thumbnail set on plate '<name>': 512x512 -> <file>`
+- JSON `data`: `{"plate": "<name>", "width": 512, "height": 512}`
+
+| Exit | When |
+|---|---|
+| 1 | Empty `--plate`. |
+| 2 | The picture file is missing or can't be opened. |
+| 4 | It isn't a readable PNG, isn't square, or has a side that isn't a multiple of 128. |
+| 6 | The plate doesn't exist. |
+
+**Before 0.5.0** plate pictures went wrong in five ways:
+
+- Plate 1 kept the template's picture after its parts were replaced.
+- Every save turned the carried-over plate picture upside down.
+- `plate remove` gave later plates the wrong picture.
+- Removing a part could leave other plates' picking maps pointing at the
+  wrong objects, because every save renumbered the objects. They now keep
+  their numbers (`identify_id`).
+- A damaged picture ended the command with exit 0 (on Windows) and no output
+  file.
+
+A picture an older version already spoiled isn't detected. Build the project
+again, or set the picture yourself.
 
 ### Plate pauses
 
@@ -826,6 +896,7 @@ A UTF-8 JSON file:
 | `plate.drop-to-bed` | `plate` | |
 | `plate.arrange` | `plate` | |
 | `plate.auto-orient` | `plate` | |
+| `plate.set-thumbnail` | `plate`, `file` | |
 | `plate.add-pause` | `plate`, plus `layers` and/or `z` | |
 | `plate.remove-pause` | `plate`, plus `layers` and/or `z`, **or** `"all": true` | |
 | `plate.add-gcode` | `plate`, plus `layers` and/or `z`, plus `gcode` **or** `gcode_file` | |
@@ -840,8 +911,9 @@ A UTF-8 JSON file:
 | `config.unset` | `key`, **or** `keys` | `object` |
 
 **Field types:**
-- `name`, `from`, `to`, `plate`, `stl`, `object`, `part`, `into`, `key`
-  and `value`: strings.
+- `name`, `from`, `to`, `plate`, `stl`, `file`, `object`, `part`, `into`,
+  `key` and `value`: strings. `plate.set-thumbnail`'s `plate` must also be
+  non-empty.
 - `filament`: an integer, 1 or more. `count`: an integer, 1 or more.
 - `parts`: a non-empty array of part-name strings.
 - `values`: a non-empty object of key → **string** value. `"wall_loops": 3`
@@ -898,7 +970,7 @@ that added the pause, and nothing is written:
 - Pauses already in the input project are never re-checked.
 - When several fail, the earliest add step is reported.
 
-**STL paths:** a relative `stl` (or `gcode_file`) path is resolved against
+**File paths:** a relative `stl`, `gcode_file` or `file` path is resolved against
 the **manifest's folder**, not the current directory. An absolute path with forward slashes
 works on every platform and needs no JSON escaping.
 
@@ -908,7 +980,8 @@ writes nothing.
 
 **Order:** steps run in the order written, against the project as the
 earlier steps left it. Order matters for placement: see the guide's
-"Order matters" section.
+"Order matters" section. Put `plate.set-thumbnail` after the plate's last
+object step, or the picture is dropped.
 
 ## Coordinates and placement
 

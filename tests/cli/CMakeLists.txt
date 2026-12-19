@@ -5,6 +5,7 @@ set(BAMBU_CLI_TEST_SOURCES
     cli_tests_main.cpp
     test_helpers.cpp
     archive_invariants.cpp
+    picture_helpers.cpp
     # E2E tests: spawn bambu-cli.exe via run_cli + assert on stdout/stderr/exit/archive.
     e2e/test_project_init.cpp
     e2e/test_inspect.cpp
@@ -34,6 +35,7 @@ set(BAMBU_CLI_TEST_SOURCES
     e2e/test_apply_pauses.cpp
     e2e/test_plate_custom_gcode.cpp
     e2e/test_apply_custom_gcode.cpp
+    e2e/test_plate_set_thumbnail.cpp
     # Unit tests: link project_ops directly; no subprocess.
     unit/unit_helpers.cpp
     unit/test_project_ops_plates.cpp
@@ -85,6 +87,7 @@ set(BAMBU_CLI_TEST_SOURCES
     roundtrip/test_custom_gcode_save.cpp
     roundtrip/test_plate_pauses_save.cpp
     roundtrip/test_custom_gcode_layer_save.cpp
+    roundtrip/test_plate_pictures.cpp
 )
 
 # cli_tests links the bambu_cli_core static library (defined in src/cli/

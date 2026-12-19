@@ -4,6 +4,9 @@
 #include "libslic3r/PrintConfig.hpp"
 #include "libslic3r/Format/bbs_3mf.hpp"
 
+#include <array>
+#include <cstddef>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -28,14 +31,29 @@ struct AddedPause {
     Slic3r::CustomGCode::Type type   = Slic3r::CustomGCode::PausePrint;
 };
 
+// What a plate's pictures show: its parts, their poses and their colours.
+// Recorded when the pictures are read or set and compared before a save
+// (plate_pictures.hpp), so that pictures of something else are not kept.
+struct PlateView {
+    struct Part {
+        std::size_t            volume_id = 0;   // ObjectID, never reused
+        std::string            colour;
+        std::array<double, 16> pose{};          // world matrix
+    };
+    std::vector<Part> parts;
+};
+
 // Single-flow state container: every command does
 //   load_project(in.3mf) -> mutation -> save_project(out.3mf) -> guard -> rename.
 struct ProjectState {
     Slic3r::Model                 model;
     Slic3r::DynamicPrintConfig    project_config;
     Slic3r::PlateDataPtrs         plate_data;   // raw pointers; owned (released in dtor)
-    std::string                   source_path;  // path of the loaded .3mf (for thumbnail passthrough)
     std::vector<AddedPause>       added_pauses; // project apply only; see AddedPause
+    // Per plate, what its current pictures show. No entry: a plate added by
+    // this process. remove_plate erases a plate's entry before freeing it,
+    // so a key never aliases a new plate.
+    std::map<const Slic3r::PlateData*, PlateView> picture_views;
 
     ProjectState() = default;
     ~ProjectState();

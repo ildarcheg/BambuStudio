@@ -75,6 +75,13 @@ public:
     using BadConfigError::BadConfigError;
 };
 
+// `plate set-thumbnail` picture is not a usable PNG (unreadable, not square,
+// or a side that is not a multiple of 128). -> exit 4.
+class BadThumbnailImage : public BadConfigError {
+public:
+    using BadConfigError::BadConfigError;
+};
+
 // Field name not in the allowed whitelist for info clear or profile clear. -> exit 4.
 class InvalidField : public BadConfigError {
 public:

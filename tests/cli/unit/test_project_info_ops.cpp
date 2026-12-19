@@ -25,6 +25,7 @@ TEST_CASE("info_show: returns empty InfoView when model_info is null",
     REQUIRE(v.copyright.empty());
     REQUIRE(v.cover.empty());
     REQUIRE(v.origin.empty());
+    REQUIRE(v.designer.empty());
 }
 
 TEST_CASE("info_show: returns populated InfoView when model_info is set",
@@ -68,6 +69,26 @@ TEST_CASE("info_set: sets license and copyright fields", "[unit][c1][info_set]")
     REQUIRE_NOTHROW(bambu_cli::info_set(s, p));
     REQUIRE(s.model.model_info->license   == "MIT");
     REQUIRE(s.model.model_info->copyright == "2026 Test");
+}
+
+TEST_CASE("info_set / info_clear designer: also empties the stored user id",
+          "[unit][info_set]") {
+    ProjectState s;
+    bambu_cli_unit::make_minimal_state(s);
+    s.model.SetDesigner("Old", "12345");
+    s.model.design_info->DesignerId = "design-1";
+
+    bambu_cli::InfoSetParams p;
+    p.designer = "New";
+    REQUIRE_NOTHROW(bambu_cli::info_set(s, p));
+    REQUIRE(bambu_cli::info_show(s).designer == "New");
+    REQUIRE(s.model.design_info->DesignerUserId.empty());
+    REQUIRE(s.model.design_info->DesignerId == "design-1");
+
+    s.model.SetDesigner("Old", "12345");
+    REQUIRE_NOTHROW(bambu_cli::info_clear(s, {"designer"}));
+    REQUIRE(bambu_cli::info_show(s).designer.empty());
+    REQUIRE(s.model.design_info->DesignerUserId.empty());
 }
 
 TEST_CASE("info_set --cover valid PNG: sets cover_file to basename",
@@ -150,7 +171,7 @@ TEST_CASE("info_clear: idempotent on already-empty field", "[unit][c1][info_clea
     REQUIRE_NOTHROW(bambu_cli::info_clear(s, {"license"}));
 }
 
-TEST_CASE("allowed_info_fields: contains exactly the 5 clearable fields",
+TEST_CASE("allowed_info_fields: contains exactly the 6 clearable fields",
           "[unit][c1][info_fields]") {
     const auto f = bambu_cli::allowed_info_fields();
     REQUIRE(f.count("title")       == 1);
@@ -158,8 +179,9 @@ TEST_CASE("allowed_info_fields: contains exactly the 5 clearable fields",
     REQUIRE(f.count("license")     == 1);
     REQUIRE(f.count("copyright")   == 1);
     REQUIRE(f.count("cover")       == 1);
+    REQUIRE(f.count("designer")    == 1);
     REQUIRE(f.count("origin")      == 0);  // read-only, not clearable
-    REQUIRE(f.size() == 5);
+    REQUIRE(f.size() == 6);
 }
 
 // ---- clear-cover idempotency -----------------------------------------------

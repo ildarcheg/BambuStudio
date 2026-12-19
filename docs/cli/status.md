@@ -1975,3 +1975,59 @@ assertions, all green**. Windows has not run it yet: expect 633 / 6675
 there. Until it has, `CLAUDE.md`'s "Last green" stays at 633 / 6665.
 No product change: `bambu-cli` was not rebuilt and the deployed 0.4.0
 stands.
+
+## 2026-12-17: raft pause test fix confirmed on Windows
+
+Pulled `c76717068` and `ee2f3dbad` as a fast-forward and rebuilt
+`bambu-cli` and `cli_tests` in `build_v20902`: exit 0, no `LNK4088`.
+`cli_tests --order rand --warn NoAssertions`: **633 cases / 6675
+assertions, all green**, the same as the Mac. `CLAUDE.md`'s "Last green"
+is now 633 / 6675 on both machines.
+- `bambu-cli.exe` was relinked: the 2026-12-16 rebase had rewritten the
+  `src/cli` files, which changed their timestamps but not their content.
+  `git diff bc03c9350 HEAD -- src` is empty, so the source is the one the
+  deployed 0.4.0 was built from. `bambu-cli-bin` was not reinstalled.
+
+## 2026-12-18: plate pictures, `plate set-thumbnail`, Designer (`bambu-cli 0.5.0`)
+
+Asked for after a user found that projects composed with 0.4.0 show the
+template's picture on plate 1. Not committed, pushed or deployed when this
+entry was written; `bambu-cli-bin` still holds 0.4.0.
+
+New:
+- `plate set-thumbnail` and the manifest op `plate.set-thumbnail`.
+- `--designer` in `project info set`; `designer` in `show` (7 fields) and
+  `clear`.
+- A plate's pictures and their metadata are dropped when the plate looks
+  different from what was loaded, decided once, at save.
+
+Fixed, all present in 0.4.0:
+- `plate remove` gave each later plate the picture of the one before it.
+- Every save stored the carried-over `plate_N.png` upside down: the decoder
+  already returned the rows bottom-up and the CLI flipped them again. The
+  tests missed it because the fixtures' pictures are fully transparent; the
+  new tests draw their own asymmetric ones.
+- A damaged `plate_N.png` in the project ended the process inside libpng with
+  exit 0 (on Windows) and no output file. A 16-bit one came out garbled.
+- Every save renumbered the objects (`identify_id`), so after an object was
+  removed the kept `pick_N.png` of other plates named the wrong objects. Saves
+  now use `SaveStrategy::UseLoadedId`, as Bambu Studio's command line does.
+
+Not done: drawing the pictures in the CLI (`open-items.md`).
+
+Verification (Windows, `build_v20902`): build exit 0, no `LNK4088`.
+`cli_tests --warn NoAssertions`, split over parallel processes: **649 cases /
+8099 assertions, all green**.
+- Smoke with the installed Bambu Studio 02.09.02.65 (`--export-3mf`) on a
+  three-plate project: it drew the missing pictures, kept the one set with
+  `set-thumbnail`, and kept the designer, the pause and the custom G-code. CLI
+  edits of the result (add a plate, remove the first, replace a part) kept
+  the pictures of the untouched plates pixel for pixel, and every
+  `pick_N.png` colour matched an object id on its plate. A second
+  `--export-3mf` redrew only the changed plate.
+- The 0.4.0 files for the flip, the damaged picture and the 16-bit picture
+  now come out right; the damaged one becomes the placeholder, exit 0.
+- `manual-test.md` Step 27: its commands ran as written. Its two window
+  checks are open. The guide's `bambu3mf.py`, with the new `designer`
+  argument, built a three-plate project.
+- macOS: not built or run yet.

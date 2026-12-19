@@ -56,6 +56,11 @@ machine that wrote it.
   `std::ifstream`, `mz_zip_reader_init_file` or a narrow `_sopen_s`. Use
   `boost::nowide::ifstream` / `Slic3r::open_zip_reader` / wide calls.
   `spawn_cli` passes UTF-16 args on Windows for the same reason.
+- **Plate pictures (0.5.0):** `save_project` keeps a plate's pictures only
+  while the plate looks as it did at load (`src/cli/plate_pictures.hpp`).
+  The gray placeholder must not get a `thumbnail_file` entry, or Bambu Studio
+  never redraws it. Keep `SaveStrategy::UseLoadedId`: `pick_N.png` encodes
+  the object ids.
 - **stdout is output only:** a Boost.Log sink sends libslic3r's log to
   stderr, fatal-only unless `--verbose`. Without a sink, Boost.Log's
   fallback prints to stdout and breaks `--json`.
@@ -114,7 +119,10 @@ macOS: pin `SDKROOT` to `MacOSX26.5.sdk` and configure with
 `-DCMAKE_POLICY_VERSION_MINIMUM=3.5`; the recipe is in
 `docs/cli/build.md`.
 
-Last green: 633 cases / 6665 assertions on both machines (2026-12-16).
+Last green: 649 cases / 8099 assertions on Windows (2026-12-18); the Mac's
+last run is 633 / 6675 (2026-12-17). Nearly all of the run time is one test,
+`plate_arrange: too-many-objects`; the rest can run beside it in parallel
+processes, each with its own `TEMP`.
 
 ## Install and deploy
 

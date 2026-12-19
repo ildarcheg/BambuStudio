@@ -58,15 +58,25 @@ Round-0 audit (every file, every feature, every integration point) is
   gone. Merge's bad `--filament` is exit 1 like every other verb.
   auto-orient's `runtime_error → 7` override is the only one left.
   Record: `notes/2026-07-15-port-isolation-audit.md`.
-- **Thumbnails** travel as decoded RGBA through `store_bbs_3mf`'s own
-  thumbnail path. `rewrite_thumbnails` was removed on 2026-07-15
-  (content-identical output; byte-identical for CLI-produced sources):
-  `docs/superpowers/specs/2026-07-15-thumbnail-passthrough-refactor.md`.
+- **Plate pictures** (`plate_pictures.hpp`, 0.5.0) sit in their
+  `PlateData`, so they follow the plate. `load_project` reads each
+  `plate_N.png` and records what the plate shows (`PlateView`: volume ids,
+  poses, colours) in `ProjectState::picture_views`. `save_project` compares
+  that with the plate as it is now; a plate that looks different is stored
+  through a copy that names no pictures, with the gray placeholder. So no
+  operation has to remember to drop pictures, and one that changes nothing
+  keeps them. The plate picture travels as decoded RGBA through
+  `store_bbs_3mf`'s own thumbnail path, which also makes `plate_N_small.png`
+  (`docs/superpowers/specs/2026-07-15-thumbnail-passthrough-refactor.md`);
+  the other pictures are copied from the files the loader extracted.
+  The colours of `pick_N.png` are the objects' `identify_id`s, so
+  `save_project` stores with `SaveStrategy::UseLoadedId`, which keeps them.
 
 ## File layout
 
 - `src/cli/`: entry `main.cpp`; `io`, `project_ops`, `project_tab_ops`,
-  `invariant_guard`, `json_output`, `custom_gcode_text.cpp` (0.4.0: the
+  `plate_pictures`, `invariant_guard`, `json_output`,
+  `custom_gcode_text.cpp` (0.4.0: the
   `add-gcode` text rules, declared in `project_ops.hpp`),
   `exception_dispatch` (M12: the exception → exit-code table with the
   `ManifestFieldError` short circuit), `apply_helpers` (M12:

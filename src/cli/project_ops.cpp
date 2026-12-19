@@ -91,6 +91,7 @@ OpResult remove_plate(ProjectState& state, const std::string& name) {
     ap.erase(std::remove_if(ap.begin(), ap.end(),
                             [pd](const AddedPause& a) { return a.plate == pd; }),
              ap.end());
+    state.picture_views.erase(pd);   // same reason
     delete pd;
     state.plate_data.erase(state.plate_data.begin() + idx);
     // Re-assign plate_index values to ensure contiguous 0-based sequence.

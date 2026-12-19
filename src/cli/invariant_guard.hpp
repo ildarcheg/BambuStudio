@@ -23,11 +23,9 @@ struct GuardResult {
 //   (c) vector-typed config round-trip — re-loaded project_config and
 //       per-object configs equal the in-memory <state> for every vector type
 //       (coPoint*, coPoints*, coBools, coStrings).
-//   (d) auxiliary passthrough — every Auxiliaries/* file in
-//       state.source_path is present at the same archive path in the
-//       saved archive with byte-identical content. (Skipped if
-//       state.source_path is empty, e.g. for project_init from
-//       template; that case is covered by check_thumbnails_in_archive.)
+//   (d) auxiliary passthrough — every file in the model's aux temp dir
+//       is present at the same archive path in the saved archive with
+//       byte-identical content (check_auxiliary_passthrough).
 //   (e) cover references resolve — DesignerCover / ProfileCover
 //       metadata reference existing files in the canonical folders.
 // Returns ok=true if all pass.

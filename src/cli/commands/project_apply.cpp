@@ -6,6 +6,7 @@
 #include "../exceptions.hpp"
 #include "../io.hpp"
 #include "../json_output.hpp"
+#include "../plate_pictures.hpp"
 #include "../project_ops.hpp"
 #include "../project_state.hpp"
 #include "../extern/CLI11/CLI11.hpp"
@@ -337,6 +338,21 @@ HandlerRegistry::HandlerRegistry()
     };
     m_handlers["plate.auto-orient"].overrides = {
         { std::type_index(typeid(std::runtime_error)), {7, "invalid_state"} },
+    };
+
+    // A relative 'file' resolves against the manifest's directory, as
+    // object.add's 'stl' does. A later step that changes the plate's parts
+    // makes the picture stale, so this op goes after them.
+    m_handlers["plate.set-thumbnail"].fn = [](ProjectState& s, const json& step) {
+        require_only(step, {"op", "plate", "file"});
+        const char* op = "plate.set-thumbnail";
+        const std::string plate = parse_pause_plate(step, op);
+        if (!step.contains("file") || !step["file"].is_string())
+            throw ManifestFieldError(std::string(op) + ": missing or non-string 'file'");
+        fs::path p = step["file"].get<std::string>();
+        if (!p.is_absolute() && !g_manifest_dir.empty())
+            p = fs::path(g_manifest_dir) / p;
+        set_plate_thumbnail(s, plate, p.string());
     };
 
     // plate.add-pause / plate.remove-pause (plan 2026-12-11 section 3).

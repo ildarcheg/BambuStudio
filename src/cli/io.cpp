@@ -1,10 +1,10 @@
 #include "io.hpp"
 #include "invariant_guard.hpp"
+#include "plate_pictures.hpp"
 #include "project_ops.hpp"   // first_custom_gcode_holder
 
 #include "libslic3r/Format/bbs_3mf.hpp"
 #include "libslic3r/Model.hpp"
-#include "libslic3r/PNGReadWrite.hpp"
 #include "libslic3r/PrintConfig.hpp"
 #include "libslic3r/Semver.hpp"
 #include "libslic3r/miniz_extension.hpp"
@@ -17,6 +17,7 @@
 #include <cstring>
 #include <fstream>
 #include <map>
+#include <memory>
 #include <set>
 #include <string>
 #include <vector>
@@ -179,80 +180,6 @@ static void rebuild_objects_and_instances(Slic3r::PlateDataPtrs& plates,
     }
 }
 
-IoResult load_project(const std::string& path, ProjectState& state) {
-    IoResult r;
-    boost::system::error_code ex_ec;
-    if (!fs::exists(path, ex_ec)) {
-        r.exit_code = to_int(ExitCode::file_not_found); r.error_code = "file_not_found";
-        r.error_message = "project file not found: " + path;
-        return r;
-    }
-    Slic3r::ConfigSubstitutionContext subs(Slic3r::ForwardCompatibilitySubstitutionRule::Disable);
-    bool is_bbl = false;
-    Slic3r::Semver ver;
-    std::vector<Slic3r::Preset*> presets_ignored;
-    bool ok = Slic3r::load_bbs_3mf(
-        path.c_str(), &state.project_config, &subs, &state.model,
-        &state.plate_data, &presets_ignored, &is_bbl, &ver,
-        /*proFn*/ nullptr, load_model_and_config(),
-        /*project*/ nullptr, /*plate_id*/ 0,
-        /*color_group_map*/ nullptr, /*volume_color_data*/ nullptr);
-    if (!ok) {
-        r.exit_code = to_int(ExitCode::parse_failure); r.error_code = "parse_failure";
-        r.error_message = "load_bbs_3mf returned false for: " + path;
-        return r;
-    }
-    rebuild_objects_and_instances(state.plate_data, state.model);
-    state.source_path = path;
-    r.ok = true;
-    return r;
-}
-
-// --- Per-plate thumbnail for the store path (design note 2026-07-15) ----
-// The bbs_3mf loader extracts each source thumbnail's raw PNG bytes into
-// PlateData::plate_thumbnail.pixels (width/height stay 0). Decode those
-// bytes back to RGBA and hand them to store_bbs_3mf as real ThumbnailData,
-// so the exporter writes plate_<N>.png AND derives plate_<N>_small.png
-// through its own canonical path (the same code the GUI uses) -- no
-// post-write archive rewriting. Rows are stored bottom-up because the
-// exporter encodes with the vertical-flip flag (GL framebuffer
-// convention, bbs_3mf.cpp:6720). Plates without a source thumbnail (or
-// with undecodable bytes) get the 128x128 gray placeholder.
-static void fill_placeholder_thumbnail(Slic3r::ThumbnailData& td) {
-    td.set(128, 128);
-    std::memset(td.pixels.data(), 0xC0, td.pixels.size());   // gray RGBA
-}
-
-// Decode a PNG byte blob into bottom-up RGBA ThumbnailData. Returns false
-// (td untouched) for undecodable or unsupported formats.
-static bool decode_png_to_thumbnail(const void* data, size_t size,
-                                    Slic3r::ThumbnailData& td) {
-    if (!data || size == 0) return false;
-    Slic3r::png::ImageColorscale img;
-    Slic3r::png::ReadBuf rb{data, size};
-    if (!Slic3r::png::decode_colored_png(rb, img) ||
-        img.cols == 0 || img.rows == 0 ||
-        (img.bytes_per_pixel != 3 && img.bytes_per_pixel != 4) ||
-        img.buf.size() < img.cols * img.rows * img.bytes_per_pixel)
-        return false;
-    td.set(static_cast<unsigned int>(img.cols),
-           static_cast<unsigned int>(img.rows));
-    const size_t ch = static_cast<size_t>(img.bytes_per_pixel);
-    for (size_t row = 0; row < img.rows; ++row) {
-        // bottom-up: destination row counts from the end
-        unsigned char* dst =
-            td.pixels.data() + (img.rows - 1 - row) * img.cols * 4;
-        const unsigned char* src = img.buf.data() + row * img.cols * ch;
-        for (size_t col = 0; col < img.cols; ++col) {
-            dst[col * 4 + 0] = src[col * ch + 0];
-            dst[col * 4 + 1] = src[col * ch + 1];
-            dst[col * 4 + 2] = src[col * ch + 2];
-            dst[col * 4 + 3] = (ch == 4) ? src[col * ch + 3] : 255;
-        }
-    }
-    return true;
-}
-
 // Read one entry from a zip archive into <out>. Returns false when the
 // archive can't be opened or the entry is absent. Read-only.
 static bool read_archive_entry(const std::string& archive_path,
@@ -278,31 +205,69 @@ static bool read_archive_entry(const std::string& archive_path,
     return ok;
 }
 
-static void build_plate_thumbnail(const Slic3r::PlateData* pd,
-                                  const std::string& source_path,
-                                  Slic3r::ThumbnailData& td) {
-    if (!pd) { fill_placeholder_thumbnail(td); return; }
+// Put each plate's plate_<N>.png into its PlateData (raw PNG bytes, see
+// plate_pictures.hpp) and record what the plate shows. libslic3r's file
+// loader reads only the picture paths, not plate_<N>.png itself.
+static void capture_plate_pictures(const std::string& path, ProjectState& state) {
+    for (Slic3r::PlateData* pd : state.plate_data) {
+        if (!pd) continue;
+        pd->plate_thumbnail.reset();
+        if (!read_archive_entry(path,
+                                "Metadata/plate_" +
+                                    std::to_string(pd->plate_index + 1) + ".png",
+                                pd->plate_thumbnail.pixels))
+            pd->plate_thumbnail.reset();
+        state.picture_views[pd] = plate_view(state, *pd);
+    }
+}
 
-    // 1. PNG bytes the loader extracted (sliced projects only — the
-    //    extraction runs while merging slice_info plate entries; an
-    //    unsliced project leaves pixels empty, see the design note).
-    if (!pd->plate_thumbnail.pixels.empty() &&
-        decode_png_to_thumbnail(pd->plate_thumbnail.pixels.data(),
-                                pd->plate_thumbnail.pixels.size(), td))
-        return;
+IoResult load_project(const std::string& path, ProjectState& state) {
+    IoResult r;
+    boost::system::error_code ex_ec;
+    if (!fs::exists(path, ex_ec)) {
+        r.exit_code = to_int(ExitCode::file_not_found); r.error_code = "file_not_found";
+        r.error_message = "project file not found: " + path;
+        return r;
+    }
+    Slic3r::ConfigSubstitutionContext subs(Slic3r::ForwardCompatibilitySubstitutionRule::Disable);
+    bool is_bbl = false;
+    Slic3r::Semver ver;
+    std::vector<Slic3r::Preset*> presets_ignored;
+    bool ok = Slic3r::load_bbs_3mf(
+        path.c_str(), &state.project_config, &subs, &state.model,
+        &state.plate_data, &presets_ignored, &is_bbl, &ver,
+        /*proFn*/ nullptr, load_model_and_config(),
+        /*project*/ nullptr, /*plate_id*/ 0,
+        /*color_group_map*/ nullptr, /*volume_color_data*/ nullptr);
+    if (!ok) {
+        r.exit_code = to_int(ExitCode::parse_failure); r.error_code = "parse_failure";
+        r.error_message = "load_bbs_3mf returned false for: " + path;
+        return r;
+    }
+    rebuild_objects_and_instances(state.plate_data, state.model);
+    capture_plate_pictures(path, state);
+    r.ok = true;
+    return r;
+}
 
-    // 2. Read-only fallback: the plate's thumbnail entry in the source
-    //    archive, keyed by the loader's plate numbering (plate_index + 1).
-    std::vector<unsigned char> png;
-    if (read_archive_entry(source_path,
-                           "Metadata/plate_" +
-                               std::to_string(pd->plate_index + 1) + ".png",
-                           png) &&
-        decode_png_to_thumbnail(png.data(), png.size(), td))
-        return;
+// --- Per-plate thumbnail for the store path (design note 2026-07-15) ----
+// The picture goes to store_bbs_3mf as real ThumbnailData, so the exporter
+// writes plate_<N>.png AND derives plate_<N>_small.png through its own
+// canonical path (the same code the GUI uses) -- no post-write archive
+// rewriting. A plate without a usable picture gets this gray placeholder:
+// the exporter's package relationships always point at plate_1.png and
+// plate_1_small.png, so the entries must exist.
+static void fill_placeholder_thumbnail(Slic3r::ThumbnailData& td) {
+    td.set(128, 128);
+    std::memset(td.pixels.data(), 0xC0, td.pixels.size());   // gray RGBA
+}
 
-    // 3. Newly added plate / undecodable bytes: gray placeholder.
-    fill_placeholder_thumbnail(td);
+// The plate's own picture, as set or as loaded. False when it has none or
+// the loaded bytes cannot be decoded.
+static bool plate_picture(const Slic3r::PlateData& pd, Slic3r::ThumbnailData& td) {
+    const Slic3r::ThumbnailData& own = pd.plate_thumbnail;
+    if (own.is_valid()) { td = own; return true; }
+    return decode_png(own.pixels.data(), own.pixels.size(), td);
 }
 
 // Pre-store check for the per-plate custom G-code map. The exporter
@@ -362,29 +327,42 @@ IoResult save_project(const ProjectState& state, const std::string& out_path) {
         }
     }
 
-    // 2. Per-plate thumbnails: decoded from the source PNG bytes the loader
-    //    left in plate_thumbnail.pixels (placeholder when absent). Passed
-    //    only via store_params.thumbnail_data -- PlateData is not touched,
-    //    so the source bytes survive for subsequent saves and save_project
-    //    honors its const contract. (The writer's rels emission targets
-    //    plate_1.png unconditionally, bbs_3mf.cpp:6830, and both entries
-    //    are guaranteed by the in-memory thumbnail path.)
+    // 2. Per-plate pictures. plate_<N>.png goes in as in-memory data; the
+    //    exporter copies the no-light, top and pick pictures from the files
+    //    the loader extracted, and writes a metadata entry for each picture
+    //    the PlateData names. A plate whose pictures are stale or unusable
+    //    is stored through a copy that names none, with the placeholder:
+    //    Bambu Studio redraws a plate that has no picture entries, and
+    //    keeps the pictures of one that has them. <state> is not touched.
     std::vector<Slic3r::ThumbnailData> thumbs(state.plate_data.size());
     std::vector<Slic3r::ThumbnailData*> thumb_ptrs;
     thumb_ptrs.reserve(state.plate_data.size());
+    Slic3r::PlateDataPtrs store_plates = state.plate_data;
+    std::vector<std::unique_ptr<Slic3r::PlateData>> bare_plates;
     for (size_t i = 0; i < state.plate_data.size(); ++i) {
-        build_plate_thumbnail(state.plate_data[i], state.source_path, thumbs[i]);
+        const Slic3r::PlateData* pd = state.plate_data[i];
         thumb_ptrs.push_back(&thumbs[i]);
+        if (pd && !plate_pictures_stale(state, *pd) && plate_picture(*pd, thumbs[i]))
+            continue;
+        fill_placeholder_thumbnail(thumbs[i]);
+        if (!pd) continue;
+        bare_plates.push_back(std::make_unique<Slic3r::PlateData>(*pd));
+        clear_plate_pictures(*bare_plates.back());
+        store_plates[i] = bare_plates.back().get();
     }
 
     // 3. Build StoreParams.
     Slic3r::StoreParams sp;
     sp.path             = tmp_path.c_str();
     sp.model            = const_cast<Slic3r::Model*>(&state.model);
-    sp.plate_data_list  = const_cast<Slic3r::PlateDataPtrs&>(state.plate_data);
+    sp.plate_data_list  = store_plates;
     sp.config           = const_cast<Slic3r::DynamicPrintConfig*>(&state.project_config);
     sp.thumbnail_data   = thumb_ptrs;
-    sp.strategy         = Slic3r::SaveStrategy::SplitModel;  // SplitModel == 0x1000 | ProductionExt
+    // SplitModel == 0x1000 | ProductionExt. UseLoadedId keeps each object's
+    // identify_id: without it the exporter numbers them afresh, and the
+    // pick_N.png pictures, whose colours are those ids, point at the wrong
+    // objects after an earlier one is removed.
+    sp.strategy         = Slic3r::SaveStrategy::SplitModel | Slic3r::SaveStrategy::UseLoadedId;
 
     bool ok = Slic3r::store_bbs_3mf(sp);
     if (!ok) {

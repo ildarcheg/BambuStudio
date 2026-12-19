@@ -55,6 +55,11 @@ auto memory.
   `docs/superpowers/plans/2026-12-16-plate-custom-gcode-at-layer.md`,
   steps 9 and 10.
 
+- **`bambu-cli 0.5.0` plate pictures and Designer (2026-12-18): not signed
+  off.** `manual-test.md` Step 27 (the pictures and the Designer field as
+  the Bambu Studio window shows them) has not been run. The same file went
+  through Bambu Studio's command line on Windows; see `status.md`.
+
 ## Deployment
 
 What the Windows `bambu-cli-bin` (the downstream consumer) holds is
@@ -80,13 +85,17 @@ stale here.
   `PartPlateList::delete_plate` does erase `values[index]`
   (`src/slic3r/GUI/PartPlate.cpp`). Logged 2026-12-11 (pause-at-layer
   plan, section 2), not fixed.
-- `plate remove` breaks the thumbnails of the plates after the removed
-  one in an unsliced project. `build_plate_thumbnail` (`src/cli/io.cpp`)
-  falls back to reading `Metadata/plate_<plate_index+1>.png` from the
-  source archive, but `plate_index` is already re-compacted, so each
-  later plate gets the picture of the plate just before it in the old
-  order. Sliced projects are unaffected: their bytes ride along in
-  `PlateData::plate_thumbnail`. Logged 2026-12-11, not fixed.
+- The CLI can't draw plate pictures. Reusing Bambu Studio's renderer was
+  rejected on 2026-12-18: `GLCanvas3D::render_thumbnail_framebuffer` needs
+  most of the GUI library and an OpenGL context. A small software renderer
+  (the plate, no-light, top and pick views from the meshes) would be a
+  FEATURE of its own. Until then: `plate set-thumbnail`, or Bambu Studio's
+  `--export-3mf` (the guide's "Plate pictures").
+- A project that 0.4.0 or earlier saved may hold a wrong or upside-down
+  plate picture, or a picking map with outdated object ids, behind a valid
+  metadata entry. Nothing in the file shows that, so 0.5.0 keeps it until
+  the plate changes. Rebuild the project, or use `plate set-thumbnail` (it
+  replaces the plate picture only).
 - Plate verbs address plates only by name (`--plate <name>`). A
   GUI-authored project can have unnamed plates, which no plate verb can
   then target (an empty name would silently match the first unnamed

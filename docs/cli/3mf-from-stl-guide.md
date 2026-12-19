@@ -27,7 +27,8 @@ sections before it explain what it does and why.
   `0.1.0` predates fixes this guide relies on: parts are placed wrongly,
   `--json` output can be broken by a log line, and non-ASCII arguments fail
   on Windows. Pauses (see [Pauses](#pauses-magnets-nuts-inserts)) need
-  `0.3.0`. Ask the owner to update it.
+  `0.3.0`; correct plate pictures (see [Plate pictures](#plate-pictures))
+  and `--designer` need `0.5.0`. Ask the owner to update it.
 * **Discovering it.** Every subcommand has `--help`. The groups are
   `project`, `plate`, `object`, `config` and `inspect`. Every command,
   option, output shape, exit code and manifest field is listed in
@@ -381,7 +382,8 @@ comes after layer 49.
 ## Project metadata (separate calls, after `apply`)
 
 * **Project info:**
-  `bambu-cli project info set <out>.3mf --title "…" --description "…" --license "…" --copyright "…" --cover <image>`
+  `bambu-cli project info set <out>.3mf --title "…" --description "…" --license "…" --copyright "…" --designer "…" --cover <image>`
+  (`--designer` needs `0.5.0`)
 * **Profile:**
   `bambu-cli project profile set <out>.3mf --title "…" --description "…" --cover <image>`
 * **Covers** must be PNG or JPEG. `--cover` also stores the image in Model
@@ -408,6 +410,35 @@ comes after layer 49.
 * **Missing images.** The CLI fails on a missing or non-PNG/JPEG image
   (exit 4). Check that each image exists first. If it doesn't, warn, skip
   it and carry on: metadata should never block a build.
+
+## Plate pictures
+
+`bambu-cli` doesn't draw plate pictures. A plate whose parts you add or
+change has a plain gray one until Bambu Studio draws it. The project prints
+the same either way. There are three ways to get real pictures:
+
+* **Open and save the project in Bambu Studio.**
+* **Let Bambu Studio's command line draw them**, without a window:
+
+  ```
+  bambu-studio --datadir <empty folder> --outputdir <folder> --export-3mf <out name>.3mf <in>.3mf
+  ```
+
+  * The program is `C:/Program Files/Bambu Studio/bambu-studio.exe` on
+    Windows. The result is `<folder>/<out name>.3mf`; the input isn't
+    changed.
+  * `--datadir` keeps it away from the owner's own Bambu Studio settings.
+  * It draws only the pictures a plate doesn't have. It never refreshes one
+    that is already there.
+  * It writes the version of the installed Bambu Studio into the project, and
+    adds settings the template lacks, with their default values. Checked with
+    02.09.02.65 on 2026-12-18: no existing setting changed, the pauses,
+    custom G-code and project information stayed, and both files sliced to
+    identical G-code.
+* **Supply your own:** `bambu-cli plate set-thumbnail <out>.3mf --plate <name>
+  --file <png>`, or a `plate.set-thumbnail` step in the manifest, after the
+  plate's last object step. Use a 512x512 PNG.
+  Bambu Studio's command then leaves that plate's picture alone.
 
 ## Verify every build
 
@@ -673,11 +704,14 @@ def build(template, out, plates, project_config=None, dry_run=False) -> Path:
 
 
 def set_metadata(out, title="", description="", license="", copyright="",
-                 cover=None, gallery=()) -> None:
-    """Project tab info. Missing images are skipped with a warning."""
+                 cover=None, gallery=(), designer="") -> None:
+    """Project tab info. Missing images are skipped with a warning.
+
+    `designer` needs bambu-cli 0.5.0."""
     args = []
     for flag, value in (("--title", title), ("--description", description),
-                        ("--license", license), ("--copyright", copyright)):
+                        ("--license", license), ("--copyright", copyright),
+                        ("--designer", designer)):
         if value:
             args += [flag, value]
     if cover and Path(cover).is_file():

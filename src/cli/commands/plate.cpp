@@ -1,5 +1,6 @@
 #include "../io.hpp"
 #include "../json_output.hpp"
+#include "../plate_pictures.hpp"
 #include "../project_ops.hpp"
 #include "../project_state.hpp"
 #include "../extern/CLI11/CLI11.hpp"
@@ -266,6 +267,36 @@ void register_plate_subcommands(CLI::App& app, OutputMode* mode_out) {
                 plate_auto_orient(s, a->plate);
                 return "plate auto-oriented: " + a->plate;
             }, overrides);
+        });
+    }
+
+    // --- plate set-thumbnail ------------------------------------------
+    // Exit codes: 1 usage, 2 file not found, 4 unusable picture, 6 plate
+    // not found.
+    {
+        struct A { std::string in, plate, file, out; };
+        auto* sc = plate->add_subcommand("set-thumbnail",
+            "use a PNG as a plate's picture");
+        auto a = std::make_shared<A>();
+        sc->add_option("in", a->in, "input .3mf")->required();
+        sc->add_option("--plate", a->plate, "target plate name")->required();
+        sc->add_option("--file", a->file,
+            "square PNG with a side that is a multiple of 128 (512x512 recommended)")
+            ->required();
+        sc->add_option("--output", a->out, "output .3mf (defaults to in-place)");
+        sc->callback([a, mode_out]() {
+            OutputMode mode = (mode_out && *mode_out == OutputMode::Json)
+                              ? OutputMode::Json : OutputMode::Text;
+            const std::string& out = a->out.empty() ? a->in : a->out;
+            run_mutation(mode, a->in, out, [&](ProjectState& s) {
+                const unsigned int side = set_plate_thumbnail(s, a->plate, a->file);
+                MutationOutput r;
+                r.message = "thumbnail set on plate '" + a->plate + "': " +
+                            std::to_string(side) + "x" + std::to_string(side) +
+                            " -> " + out;
+                r.data = {{"plate", a->plate}, {"width", side}, {"height", side}};
+                return r;
+            });
         });
     }
 

@@ -818,6 +818,58 @@ next layer shows no shift.
 
 ---
 
+## Step 27: plate pictures and Designer (0.5.0)
+
+Replaces the parts of a project that Bambu Studio has drawn, sets one picture
+by hand, and checks what the Bambu Studio window shows.
+
+```powershell
+$root = "$env:TEMP\bambu-pictures-signoff"
+New-Item -ItemType Directory -Force $root | Out-Null
+$stl = ("$pwd\tests\cli\fixtures\stls").Replace('\','/')
+$bs  = "C:\Program Files\Bambu Studio\bambu-studio.exe"
+Add-Type -AssemblyName System.Drawing
+$bmp = New-Object Drawing.Bitmap 512, 512
+$g = [Drawing.Graphics]::FromImage($bmp)
+$g.Clear([Drawing.Color]::White)
+$g.DrawString("TOP", (New-Object Drawing.Font "Arial", 90), [Drawing.Brushes]::Red, 20, 20)
+$g.Dispose(); $bmp.Save("$root\mine.png"); $bmp.Dispose()
+Set-Content "$root\m.json" @"
+{"version":1,"operations":[
+  {"op":"plate.rename","from":"Plate 01 test","to":"A"},
+  {"op":"plate.add","name":"B"},
+  {"op":"object.add","plate":"A","stl":"$stl/cube.stl","name":"cube"},
+  {"op":"object.add","plate":"B","stl":"$stl/cone.stl","name":"cone"},
+  {"op":"plate.set-thumbnail","plate":"B","file":"mine.png"}
+]}
+"@
+& $cli project apply "$pwd\tests\cli\fixtures\reference.3mf" --manifest "$root\m.json" --output "$root\a.3mf"
+& $cli project info set "$root\a.3mf" --designer "Jane & Co"
+Start-Process -Wait $bs "--datadir `"$root\data`" --outputdir `"$root`" --export-3mf b.3mf `"$root\a.3mf`""
+& $cli project info show "$root\b.3mf"
+```
+
+**Expected:** every command succeeds, and the last one prints
+`designer: Jane & Co`.
+
+**[BS check] A.** Open `$root\b.3mf`. In the plate list, plate A shows the cube
+and plate B shows the white picture with a red "TOP" in its **upper left**,
+the right way up. The Project tab shows the designer "Jane & Co".
+
+**[BS check] B.** Close it, then run:
+
+```powershell
+& $cli object remove "$root\b.3mf" --name cube --output "$root\c.3mf"
+& $cli object add "$root\c.3mf" --plate A --stl "$stl/cylinder.stl" --name cyl
+```
+
+Open `$root\c.3mf`. It opens without a warning, and plate A never shows the
+cube's picture. Save it, reopen it: plate A shows the cylinder.
+
+[ ] open-and-verify in Bambu Studio -- not yet signed off
+
+---
+
 ## Cleanup
 
 ```powershell
@@ -825,6 +877,7 @@ Remove-Item $out -Force -ErrorAction SilentlyContinue
 Remove-Item "$env:TEMP\bambu-m12-signoff" -Recurse -Force -ErrorAction SilentlyContinue
 Remove-Item "$env:TEMP\bambu-gcode-signoff" -Recurse -Force -ErrorAction SilentlyContinue
 Remove-Item "$env:TEMP\bambu-pause-signoff" -Recurse -Force -ErrorAction SilentlyContinue
+Remove-Item "$env:TEMP\bambu-pictures-signoff" -Recurse -Force -ErrorAction SilentlyContinue
 ```
 
 ---
@@ -834,13 +887,15 @@ Remove-Item "$env:TEMP\bambu-pause-signoff" -Recurse -Force -ErrorAction Silentl
 These are parked gaps documented for future maintainers. They are NOT bugs that
 block v1 release; they are design constraints with known workarounds.
 
-### M3: plate-metadata gap (top_file / pick_file / filament_map_mode)
+### M3: the CLI draws no plate pictures
 
-CLI-created plates do not carry `top_file`, `pick_file`, and `filament_map_mode`
-metadata that Bambu Studio writes when it creates plates. This means the plate
-may show a blank thumbnail icon in the BS plate selector. The plate is otherwise
-functional: objects slice and gcode generates correctly. Fix requires reverse-
-engineering BS's thumbnail generation pipeline. Parked for v2.
+A plate the CLI added or changed has a plain gray picture and none of the
+`thumbnail_file`, `thumbnail_no_light_file`, `top_file`, `pick_file` and (on
+an added plate) `filament_map_mode` entries that Bambu Studio writes. The
+plate slices normally. Bambu Studio draws the pictures and writes the entries
+when it saves the project, in its window or from its command line, and
+`plate set-thumbnail` stores a picture of your own: see "Plate pictures" in
+[3mf-from-stl-guide.md](3mf-from-stl-guide.md#plate-pictures).
 
 ### M7: config list shows changed-vs-system, not changed-vs-default
 

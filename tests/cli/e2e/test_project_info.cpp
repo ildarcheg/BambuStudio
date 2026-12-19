@@ -2,6 +2,7 @@
 
 #include <catch2/catch.hpp>
 #include <boost/filesystem.hpp>
+#include <nlohmann/json.hpp>
 
 using namespace bambu_cli_test;
 namespace fs = boost::filesystem;
@@ -11,7 +12,7 @@ static const std::string kJpg = std::string(BAMBU_CLI_FIXTURE_STL_DIR) + "/../co
 
 // ---- info show ---------------------------------------------------------------
 
-TEST_CASE("info show: exits 0 and emits 6 text lines", "[c1][info_show]") {
+TEST_CASE("info show: exits 0 and emits 7 text lines", "[c1][info_show]") {
     const std::string f = canonical_committed_3mf();
     auto r = spawn_cli({"project", "info", "show", f});
     INFO("stderr: " << r.stderr_text);
@@ -22,9 +23,10 @@ TEST_CASE("info show: exits 0 and emits 6 text lines", "[c1][info_show]") {
     REQUIRE(r.stdout_text.find("copyright:")   != std::string::npos);
     REQUIRE(r.stdout_text.find("cover:")       != std::string::npos);
     REQUIRE(r.stdout_text.find("origin:")      != std::string::npos);
+    REQUIRE(r.stdout_text.find("designer:")    != std::string::npos);
 }
 
-TEST_CASE("info show: JSON has 6 data keys", "[c1][info_show_json]") {
+TEST_CASE("info show: JSON has 7 data keys", "[c1][info_show_json]") {
     const std::string f = canonical_committed_3mf();
     auto r = spawn_cli({"--json", "project", "info", "show", f});
     INFO("stdout: " << r.stdout_text);
@@ -35,6 +37,7 @@ TEST_CASE("info show: JSON has 6 data keys", "[c1][info_show_json]") {
     REQUIRE(r.stdout_text.find("\"copyright\"")   != std::string::npos);
     REQUIRE(r.stdout_text.find("\"cover\"")       != std::string::npos);
     REQUIRE(r.stdout_text.find("\"origin\"")      != std::string::npos);
+    REQUIRE(r.stdout_text.find("\"designer\"")    != std::string::npos);
     REQUIRE(r.stdout_text.find("\"status\":\"ok\"") != std::string::npos);
 }
 
@@ -44,6 +47,33 @@ TEST_CASE("info show: missing file -> exit 2", "[c1][info_show_missing]") {
 }
 
 // ---- info set ---------------------------------------------------------------
+
+TEST_CASE("info set --designer: persists, shows and clears", "[info_set_designer]") {
+    const std::string out = fresh_temp_path(".3mf");
+    fs::copy_file(canonical_committed_3mf(), out, fs::copy_options::overwrite_existing);
+    // Markup characters and non-ASCII: the writer escapes the value twice.
+    const std::string name = "Zo\xC3\xAB & <Co>";
+
+    auto designer = [&]() {
+        auto r = spawn_cli({"--json", "project", "info", "show", out});
+        INFO("show: " << r.stdout_text << r.stderr_text);
+        REQUIRE(r.exit_code == 0);
+        return nlohmann::json::parse(r.stdout_text)["data"]["designer"].get<std::string>();
+    };
+    REQUIRE(designer().empty());
+
+    auto set = spawn_cli({"project", "info", "set", out, "--designer", name});
+    INFO("set: " << set.stderr_text);
+    REQUIRE(set.exit_code == 0);
+    REQUIRE(designer() == name);
+
+    // Another edit carries it over.
+    REQUIRE(spawn_cli({"project", "info", "set", out, "--title", "T"}).exit_code == 0);
+    REQUIRE(designer() == name);
+
+    REQUIRE(spawn_cli({"project", "info", "clear", out, "--field", "designer"}).exit_code == 0);
+    REQUIRE(designer().empty());
+}
 
 TEST_CASE("info set --title: persists title in 3MF metadata", "[c1][info_set_title]") {
     const std::string out = fresh_temp_path(".3mf");

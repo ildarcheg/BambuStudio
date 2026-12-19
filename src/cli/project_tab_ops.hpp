@@ -23,6 +23,7 @@ struct InfoView {
     std::string copyright;
     std::string cover;   // archive-relative path string, or empty
     std::string origin;  // read-only
+    std::string designer;
 };
 
 struct InfoSetParams {
@@ -30,6 +31,7 @@ struct InfoSetParams {
     std::optional<std::string> description;
     std::optional<std::string> license;
     std::optional<std::string> copyright;
+    std::optional<std::string> designer;
     std::optional<std::string> cover_path;  // on-disk path; validated PNG/JPEG
     std::optional<std::string> cover_name;  // basename of an existing aux entry in Model Pictures
 };
@@ -37,10 +39,13 @@ struct InfoSetParams {
 // Field names accepted by info_clear.
 std::set<std::string> allowed_info_fields();
 
-// Read-only: returns InfoView populated from state.model.model_info.
+// Read-only: returns InfoView populated from state.model.model_info, and
+// designer from state.model.design_info.
 InfoView info_show(const ProjectState& state);
 
 // Mutating: apply InfoSetParams. PNG signature is validated before embedding.
+// Setting (or clearing) designer also empties DesignerUserId, as the GUI does:
+// the stored account id belongs to the previous designer.
 // Throws BadCoverImage if cover is not a PNG or is unreadable.
 // Returns a success message string for emit_ok.
 std::string info_set(ProjectState& state, const InfoSetParams& p);
