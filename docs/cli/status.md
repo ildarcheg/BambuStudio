@@ -2155,3 +2155,69 @@ installed Bambu Studio 02.09.02.65, both nozzles Standard or both High Flow:
 The owner decided against changing `config set` or converting projects between
 printers. The guide now says to give one value per nozzle type and to build
 each printer's project from its own template.
+
+## 2026-12-21: bambu-cli 0.5.1 on macOS
+
+Closes "the 0.5.1 build and tests on the Mac" above.
+
+- **Pull:** `git pull --ff-only origin master` fast-forwarded the Mac's
+  `master` from `ee2f3dbad` to `9e05a64f0` (5 commits: 0.5.0 `f94b55e6b`
+  and its Windows deploy record, the 0.5.0 doc corrections `5ab445a20`,
+  0.5.1 `7efe3bece` and its Windows deploy record). No local commits,
+  nothing forced.
+- **Build:** `SDKROOT` pinned to `MacOSX26.5.sdk`, then
+  `cmake --build . --target bambu-cli cli_tests` in the existing
+  `build/arm64`. Exit 0, about 2.5 minutes. Ninja re-ran CMake by itself
+  for `src/cli/plate_pictures.cpp` and the new test files; no manual
+  reconfigure. No new warnings: the 10 distinct compiler warnings are the
+  upstream header ones of the 0.4.0 build, plus the known Imath/zstd `ld`
+  version and duplicate-library warnings. None in `src/cli` or
+  `tests/cli`: the `-Wdangling-gsl` at `test_plate_pauses.cpp:439`,
+  fixed in `ee2f3dbad`, is gone.
+- **Tests:** `cli_tests --order rand --warn NoAssertions` in two
+  processes at once, each with its own `TMPDIR`:
+  `plate_arrange: too-many-objects -> PlacementFailure + state rollback`
+  alone (1 case / 2403 assertions) and every other test (650 / 5735).
+  Together **651 cases / 8138 assertions, all green**, the same as
+  Windows.
+- **Deploy:** `~/Documents/bambu-cli-bin` (0.4.0) copied (`cp -R`) to
+  `~/Documents/bambu-cli-bin.0.4.0`, then
+  `cmake --install build/arm64 --config Release --component bambu-cli
+  --prefix ~/Documents/bambu-cli-bin`: exit 0, one file (`bambu-cli`,
+  ~64.0 MB), the Apple install guard passed and `otool -L` lists only
+  `/usr/lib` and `/System/Library`. `bambu-cli --version` prints
+  `bambu-cli 0.5.1`. The installed binary has the UUID of the build that
+  ran the tests.
+- **Smoke of the installed binary**, a bash script in a temp folder:
+  `project init` from
+  `tests/cli/fixtures/local/temp_project_for_bambu_studio.3mf`, then
+  `object add` of `tests/cli/fixtures/stls/cube.stl` as "cube" to
+  "Plate 01 test" (the first name of `--json plate list`). Both exit 0;
+  `plate_1.png` is now the gray 128x128 placeholder with no picture
+  entries, so the template's picture is gone.
+  - `project info set --designer "Jane & Co" --designer-id 2182617837`:
+    `project info show` (text and JSON) prints both values.
+    `3D/3dmodel.model` holds `Jane &amp;amp; Co`. That is upstream's own
+    format: `store_bbs_3mf` escapes the name twice (`bbs_3mf.cpp` 7700
+    and 7751) and the loader unescapes it twice.
+  - `--designer-id 12x`: exit 1, "must be digits only", file unchanged.
+  - `--designer ""` (exit 0), then `--designer-id 1` alone: exit 7,
+    "needs a designer name", file unchanged.
+  - `--designer "Jane & Co"` alone, on the project holding the id: the
+    name stays and `designer_id` is `(empty)`.
+  - `plate set-thumbnail --file tests/cli/fixtures/cover_smoke.png`:
+    **exit 4, not the 0 the task expected**, "thumbnail is not a readable
+    PNG", project unchanged. That is correct: the fixture is a 67-byte
+    1x1 grayscale PNG whose `IDAT` is damaged (bad CRC, the zlib stream
+    doesn't inflate, PIL can't read it either). The cover tests only check
+    its signature. A readable 1x1 picture would exit 4 too: its side isn't
+    a multiple of 128.
+  - In its place, a generated asymmetric 512x512 RGBA PNG: exit 0, text
+    and JSON as `reference.md` shows. `Metadata/plate_1.png` has the
+    same pixels as the file (not flipped); `plate_1_small.png` is 128x128
+    and equals a 4x4 box average of it; plate 1's only picture entry is
+    `thumbnail_file` = `Metadata/plate_1.png`, and `_rels/.rels` makes it
+    the file's picture. After one save more (`plate add P2`), plate 1's
+    picture is unchanged and plate 2 has the placeholder and no entries.
+- The Bambu Studio window checks and a MakerWorld upload were not run on
+  the Mac.

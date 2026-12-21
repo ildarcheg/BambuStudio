@@ -57,8 +57,8 @@ auto memory.
 
 - **`bambu-cli 0.5.0` plate pictures and Designer: signed off 2026-12-18.**
   Both checks of `manual-test.md` Step 27 passed in Bambu Studio on the Mac,
-  with files built on Windows. The 0.5.0 build and tests on macOS are still
-  to do.
+  with files built on Windows. Built and tested on macOS with 0.5.1 on
+  2026-12-21: 651 cases / 8138 assertions, the same as Windows.
 
 - **`bambu-cli 0.5.1` `--designer-id` (2026-12-18): MakerWorld not tested.**
   Nothing documents whether an upload checks the id against the uploading
