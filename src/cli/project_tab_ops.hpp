@@ -24,6 +24,7 @@ struct InfoView {
     std::string cover;   // archive-relative path string, or empty
     std::string origin;  // read-only
     std::string designer;
+    std::string designer_id;  // Bambu account id (DesignerUserId), or empty
 };
 
 struct InfoSetParams {
@@ -32,6 +33,7 @@ struct InfoSetParams {
     std::optional<std::string> license;
     std::optional<std::string> copyright;
     std::optional<std::string> designer;
+    std::optional<std::string> designer_id; // digits
     std::optional<std::string> cover_path;  // on-disk path; validated PNG/JPEG
     std::optional<std::string> cover_name;  // basename of an existing aux entry in Model Pictures
 };
@@ -40,12 +42,16 @@ struct InfoSetParams {
 std::set<std::string> allowed_info_fields();
 
 // Read-only: returns InfoView populated from state.model.model_info, and
-// designer from state.model.design_info.
+// designer and designer_id from state.model.design_info.
 InfoView info_show(const ProjectState& state);
 
 // Mutating: apply InfoSetParams. PNG signature is validated before embedding.
 // Setting (or clearing) designer also empties DesignerUserId, as the GUI does:
-// the stored account id belongs to the previous designer.
+// the stored account id belongs to the previous designer. designer_id sets it,
+// after designer when both are given.
+// Throws std::invalid_argument if designer_id isn't digits, and
+// InvalidStateError if the project would have an id but no designer: the 3MF
+// loader drops such an id, and Bambu Studio then saves the signed-in user's.
 // Throws BadCoverImage if cover is not a PNG or is unreadable.
 // Returns a success message string for emit_ok.
 std::string info_set(ProjectState& state, const InfoSetParams& p);

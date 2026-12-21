@@ -877,7 +877,7 @@ Open `$root\c.3mf`. It opens without a warning. In Preview, plate A shows the
 cylinder, never the cube. Save it: `Metadata/plate_1.png` in the file is now
 the cylinder, and so is the picture in the home screen's recent files.
 
-[ ] open-and-verify in Bambu Studio -- check B not yet signed off
+[x] open-and-verify in Bambu Studio -- signed off 2026-12-18, on the Mac
 
 ---
 

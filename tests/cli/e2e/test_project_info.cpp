@@ -75,6 +75,41 @@ TEST_CASE("info set --designer: persists, shows and clears", "[info_set_designer
     REQUIRE(designer().empty());
 }
 
+TEST_CASE("info set --designer-id: persists next to the name", "[info_set_designer]") {
+    const std::string out = fresh_temp_path(".3mf");
+    fs::copy_file(canonical_committed_3mf(), out, fs::copy_options::overwrite_existing);
+    auto show = [&]() {
+        auto r = spawn_cli({"--json", "project", "info", "show", out});
+        INFO("show: " << r.stdout_text << r.stderr_text);
+        REQUIRE(r.exit_code == 0);
+        auto d = nlohmann::json::parse(r.stdout_text)["data"];
+        return d["designer"].get<std::string>() + "|" + d["designer_id"].get<std::string>();
+    };
+    REQUIRE(show() == "|");
+
+    // No designer in the project, or not digits: refused, file untouched.
+    REQUIRE(spawn_cli({"project", "info", "set", out, "--designer-id", "2182617837"}).exit_code == 7);
+    REQUIRE(spawn_cli({"project", "info", "set", out, "--designer", "Zoe",
+                       "--designer-id", "12x"}).exit_code == 1);
+    REQUIRE(show() == "|");
+
+    auto set = spawn_cli({"project", "info", "set", out, "--designer", "Zoe",
+                          "--designer-id", "2182617837"});
+    INFO("set: " << set.stderr_text);
+    REQUIRE(set.exit_code == 0);
+    REQUIRE(show() == "Zoe|2182617837");
+    auto text = spawn_cli({"project", "info", "show", out});
+    REQUIRE(text.stdout_text.find("designer_id: 2182617837") != std::string::npos);
+
+    // Another edit keeps it, the id can change alone, a new name alone empties it.
+    REQUIRE(spawn_cli({"project", "info", "set", out, "--title", "T"}).exit_code == 0);
+    REQUIRE(show() == "Zoe|2182617837");
+    REQUIRE(spawn_cli({"project", "info", "set", out, "--designer-id", "7"}).exit_code == 0);
+    REQUIRE(show() == "Zoe|7");
+    REQUIRE(spawn_cli({"project", "info", "set", out, "--designer", "Max"}).exit_code == 0);
+    REQUIRE(show() == "Max|");
+}
+
 TEST_CASE("info set --title: persists title in 3MF metadata", "[c1][info_set_title]") {
     const std::string out = fresh_temp_path(".3mf");
     fs::copy_file(canonical_committed_3mf(), out, fs::copy_options::overwrite_existing);

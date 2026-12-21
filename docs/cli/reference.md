@@ -1,9 +1,9 @@
 # bambu-cli command reference
 
 Every command, option, output and exit code of `bambu-cli`, for any project
-that uses it. This page describes `bambu-cli 0.5.0`. `set-thumbnail`, the
-plate picture rules and `--designer` were checked against that binary on
-2026-12-18; the custom G-code commands (`add-gcode`, `remove-gcode`, the
+that uses it. This page describes `bambu-cli 0.5.1`. `--designer-id` was
+checked against that binary on 2026-12-18; `set-thumbnail`, the plate picture
+rules and `--designer` against 0.5.0 on the same day; the custom G-code commands (`add-gcode`, `remove-gcode`, the
 two manifest ops and the `list-pauses` `gcode` field) against 0.4.0 on
 2026-12-16; the pause commands, `inspect`'s `pause_count` and the custom
 G-code key refusals against 0.3.0 on 2026-12-11; everything else against
@@ -162,13 +162,13 @@ Judge success by the exit code. In `--verbose` mode, some log lines say
 | Exit | `code` | Meaning |
 |---|---|---|
 | 0 | `ok` | Success. |
-| 1 | `usage_error` | Bad command line, or a bad manifest: unknown op or field, wrong JSON type, unsupported version. Also a filament slot out of range, an unknown aux folder, `--cover` given with `--cover-name`, a pause or custom G-code layer or height that can't be used (layer below 2, not a layer top, two on one layer), or custom G-code text the CLI refuses (see [Plate custom G-code](#plate-custom-g-code)). |
+| 1 | `usage_error` | Bad command line, or a bad manifest: unknown op or field, wrong JSON type, unsupported version. Also a filament slot out of range, an unknown aux folder, `--cover` given with `--cover-name`, a `--designer-id` that isn't digits, a pause or custom G-code layer or height that can't be used (layer below 2, not a layer top, two on one layer), or custom G-code text the CLI refuses (see [Plate custom G-code](#plate-custom-g-code)). |
 | 2 | `file_not_found` | Input `.3mf`, manifest, STL, aux source, `--gcode-file` or `set-thumbnail` file missing. |
 | 3 | `parse_failure` | Input is not a readable `.3mf`, or the manifest is not valid JSON. |
 | 4 | `bad_config` | Unknown setting key or invalid value, a system-managed key, a cover that isn't PNG/JPEG, a plate thumbnail that isn't a usable PNG, an invalid aux name, or a field that can't be cleared. |
 | 5 | `duplicate_name` | Plate name already used, or a merge target part name already used. Also an aux file name already used by different content without `--force`, or a pause (or custom G-code) already on that layer. |
 | 6 | `unknown_reference` | Plate, object, part, aux entry or set key not found, or nothing where `remove-pause` or `remove-gcode` looked. |
-| 7 | `invalid_state` | The operation can't apply in the current state: a plate that isn't empty, a mesh that won't split, parts that can't merge, an orientation failure, a pause or custom G-code the plate can't take (see [Plate pauses](#plate-pauses)), or a pause G-code key that pauses still need. |
+| 7 | `invalid_state` | The operation can't apply in the current state: a plate that isn't empty, a mesh that won't split, parts that can't merge, an orientation failure, `--designer-id` in a project without a designer, a pause or custom G-code the plate can't take (see [Plate pauses](#plate-pauses)), or a pause G-code key that pauses still need. |
 | 8 | `invariant_violation` | The saved file failed a post-write check; nothing was replaced. |
 | 9 | `placement_failure` | A manually placed object is off the bed, or `plate arrange` can't fit the objects. |
 
@@ -211,16 +211,18 @@ says "Please add the project information" and hides every other field.
 bambu-cli project info show  <file.3mf>
 bambu-cli project info set   <file.3mf> [-o <out>] [--title T] [--description D]
                                         [--license L] [--copyright C]
-                                        [--designer NAME]
+                                        [--designer NAME] [--designer-id DIGITS]
                                         [--cover <image> | --cover-name <name>]
 bambu-cli project info clear <file.3mf> [-o <out>] --field <f1,f2,...>
 ```
 
 - **`show`**
   - Prints `title`, `description`, `license`, `copyright`, `cover`,
-    `origin` and `designer`, one `field: value` per line, with `(empty)`
-    for empty fields.
-  - JSON `data` holds the same seven keys as strings.
+    `origin`, `designer` and `designer_id`, one `field: value` per line, with
+    `(empty)` for empty fields.
+  - JSON `data` holds the same eight keys as strings.
+  - An id stored without a designer name shows as `(empty)`, because Bambu
+    Studio's loader ignores it.
 - **`set`** changes only the fields you pass.
   - `--description` is stored as given. Bambu Studio renders it as
     sanitised HTML (`<p>`, `<ul><li>`, `<b>` and similar). Write a literal
@@ -228,6 +230,15 @@ bambu-cli project info clear <file.3mf> [-o <out>] --field <f1,f2,...>
   - `--designer` is the Designer name, which the Project tab shows under the
     title. Setting it also empties the stored designer account id, as Bambu
     Studio does: the id belongs to the previous name.
+  - `--designer-id` (0.5.1) is the designer's Bambu account id, digits only.
+    Given with `--designer`, both are stored. Alone, it changes the id and
+    keeps the name. The project must end up with a designer name, or the
+    command exits 7.
+    - Bambu Studio doesn't show the id or compare it with the signed-in
+      account. It keeps the stored one on every save. Only a project without
+      a designer name gets the signed-in account's id.
+    - Whether MakerWorld looks at the id during an upload isn't documented,
+      and hasn't been tested.
   - `--cover <image>` copies a PNG or JPEG into Model Pictures under its own
     file name and makes it the cover. Any other format fails with exit 4,
     and a missing file also exits 4.
@@ -236,7 +247,8 @@ bambu-cli project info clear <file.3mf> [-o <out>] --field <f1,f2,...>
   - Text: `applied info edits`
 - **`clear`** empties fields.
   - Allowed: `title`, `description`, `license`, `copyright`, `cover`,
-    `designer`. Any other name exits 4. `origin` is read-only.
+    `designer` (empties the id too). Any other name exits 4. `origin` is
+    read-only.
   - Clearing `cover` leaves the image in Model Pictures.
   - Text: `cleared <n> field(s)`
 

@@ -28,7 +28,8 @@ sections before it explain what it does and why.
   `--json` output can be broken by a log line, and non-ASCII arguments fail
   on Windows. Pauses (see [Pauses](#pauses-magnets-nuts-inserts)) need
   `0.3.0`; correct plate pictures (see [Plate pictures](#plate-pictures))
-  and `--designer` need `0.5.0`. Ask the owner to update it.
+  and `--designer` need `0.5.0`; `--designer-id` needs `0.5.1`. Ask the owner
+  to update it.
 * **Discovering it.** Every subcommand has `--help`. The groups are
   `project`, `plate`, `object`, `config` and `inspect`. Every command,
   option, output shape, exit code and manifest field is listed in
@@ -384,6 +385,8 @@ comes after layer 49.
 * **Project info:**
   `bambu-cli project info set <out>.3mf --title "…" --description "…" --license "…" --copyright "…" --designer "…" --cover <image>`
   (`--designer` needs `0.5.0`)
+  * Add `--designer-id <digits>` (`0.5.1`) to store the designer's Bambu
+    account id. `--designer` without it empties the id.
   * **Always set a title and a description.** Bambu Studio's Project tab
     hides all of this, the designer included, when either is missing.
 * **Profile:**
@@ -709,15 +712,16 @@ def build(template, out, plates, project_config=None, dry_run=False) -> Path:
 
 
 def set_metadata(out, title="", description="", license="", copyright="",
-                 cover=None, gallery=(), designer="") -> None:
+                 cover=None, gallery=(), designer="", designer_id="") -> None:
     """Project tab info. Missing images are skipped with a warning.
 
     Bambu Studio shows none of it without both a title and a description.
-    `designer` needs bambu-cli 0.5.0."""
+    `designer` needs bambu-cli 0.5.0, `designer_id` (digits, with `designer`)
+    0.5.1."""
     args = []
     for flag, value in (("--title", title), ("--description", description),
                         ("--license", license), ("--copyright", copyright),
-                        ("--designer", designer)):
+                        ("--designer", designer), ("--designer-id", designer_id)):
         if value:
             args += [flag, value]
     if cover and Path(cover).is_file():

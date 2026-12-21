@@ -115,18 +115,34 @@ InfoView info_show(const ProjectState& state) {
         v.cover       = mi->cover_file;
         v.origin      = mi->origin;
     }
-    if (state.model.design_info)
-        v.designer = state.model.design_info->Designer;
+    if (state.model.design_info) {
+        v.designer    = state.model.design_info->Designer;
+        v.designer_id = state.model.design_info->DesignerUserId;
+    }
     return v;
 }
 
 std::string info_set(ProjectState& state, const InfoSetParams& p) {
+    // Digits only: store_bbs_3mf writes DesignerUserId into the XML unescaped.
+    if (p.designer_id &&
+        (p.designer_id->empty() ||
+         p.designer_id->find_first_not_of("0123456789") != std::string::npos))
+        throw std::invalid_argument("--designer-id must be digits only: '" +
+                                    *p.designer_id + "'");
     auto& mi = ensure_model_info(state.model);
     if (p.title)       mi.model_name  = *p.title;
     if (p.description) mi.description = *p.description;
     if (p.license)     mi.license     = *p.license;
     if (p.copyright)   mi.copyright   = *p.copyright;
     if (p.designer)    state.model.SetDesigner(*p.designer, "");
+    if (p.designer_id) {
+        const auto& di = state.model.design_info;
+        if (!di || di->Designer.empty())
+            throw InvalidStateError(
+                "--designer-id needs a designer name: Bambu Studio ignores the "
+                "id without one; pass --designer too");
+        state.model.SetDesigner(di->Designer, *p.designer_id);
+    }
     // Mutual exclusion + name sanitization are enforced by the CLI layer
     // (commands/project_tab.cpp). If both are set, cover_path wins.
     if (p.cover_path) {

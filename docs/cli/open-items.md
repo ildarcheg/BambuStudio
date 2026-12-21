@@ -55,11 +55,16 @@ auto memory.
   `docs/superpowers/plans/2026-12-16-plate-custom-gcode-at-layer.md`,
   steps 9 and 10.
 
-- **`bambu-cli 0.5.0` plate pictures and Designer (2026-12-18): partly
-  signed off.** `manual-test.md` Step 27 check A (the Designer in the Project
-  tab) passed in Bambu Studio on the Mac on 2026-12-18. Still open: check B,
-  the plate pictures as the window shows them. The same file went through
-  Bambu Studio's command line on Windows; see `status.md`.
+- **`bambu-cli 0.5.0` plate pictures and Designer: signed off 2026-12-18.**
+  Both checks of `manual-test.md` Step 27 passed in Bambu Studio on the Mac,
+  with files built on Windows. The 0.5.0 build and tests on macOS are still
+  to do.
+
+- **`bambu-cli 0.5.1` `--designer-id` (2026-12-18): MakerWorld not tested.**
+  Nothing documents whether an upload checks the id against the uploading
+  account. To settle it, upload a project with a preset id as a private
+  model, download it again, and compare `DesignerUserId` in
+  `3D/3dmodel.model`. It needs the owner's account.
 
 ## Deployment
 

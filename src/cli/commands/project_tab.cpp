@@ -25,7 +25,7 @@ static OutputMode resolve_mode(OutputMode* mode_out) {
     return (mode_out && *mode_out == OutputMode::Json) ? OutputMode::Json : OutputMode::Text;
 }
 
-// Emit a 7-field info show response.
+// Emit an 8-field info show response.
 static void emit_info_show(OutputMode mode, const InfoView& v) {
     auto sentinel = [](const std::string& s) -> std::string {
         return s.empty() ? "(empty)" : s;
@@ -39,6 +39,7 @@ static void emit_info_show(OutputMode mode, const InfoView& v) {
         data["cover"]       = v.cover;
         data["origin"]      = v.origin;
         data["designer"]    = v.designer;
+        data["designer_id"] = v.designer_id;
         emit_ok(mode, "ok", "project info", data);
     } else {
         std::ostringstream m;
@@ -48,7 +49,8 @@ static void emit_info_show(OutputMode mode, const InfoView& v) {
           << "copyright: "   << sentinel(v.copyright)   << "\n"
           << "cover: "       << sentinel(v.cover)       << "\n"
           << "origin: "      << sentinel(v.origin)      << "\n"
-          << "designer: "    << sentinel(v.designer)    << "\n";
+          << "designer: "    << sentinel(v.designer)    << "\n"
+          << "designer_id: " << sentinel(v.designer_id) << "\n";
         emit_ok(mode, "ok", m.str());
     }
 }
@@ -93,9 +95,10 @@ static std::vector<std::string> split_fields(const std::string& csv) {
 struct InfoShowArgs  { std::string file; };
 struct InfoSetArgs   {
     std::string file, output;
-    std::string title, description, license, copyright, designer, cover, cover_name;
+    std::string title, description, license, copyright, designer, designer_id,
+                cover, cover_name;
     bool has_title{}, has_desc{}, has_license{}, has_copyright{},
-         has_designer{}, has_cover{}, has_cover_name{};
+         has_designer{}, has_designer_id{}, has_cover{}, has_cover_name{};
 };
 struct InfoClearArgs { std::string file, output, field; };
 
@@ -127,8 +130,13 @@ static void register_info(CLI::App* project, OutputMode* mode_out) {
        ->each([set_a](const std::string&){ set_a->has_license = true; });
     set->add_option("--copyright",   set_a->copyright,   "project copyright")
        ->each([set_a](const std::string&){ set_a->has_copyright = true; });
-    set->add_option("--designer",    set_a->designer,    "designer name")
+    set->add_option("--designer",    set_a->designer,
+                    "designer name; also empties the stored account id unless "
+                    "--designer-id is given")
        ->each([set_a](const std::string&){ set_a->has_designer = true; });
+    set->add_option("--designer-id", set_a->designer_id,
+                    "designer's Bambu account id (digits); needs a designer name")
+       ->each([set_a](const std::string&){ set_a->has_designer_id = true; });
     set->add_option("--cover",       set_a->cover,
                     "cover image to embed (PNG or JPEG)")
        ->each([set_a](const std::string&){ set_a->has_cover = true; });
@@ -141,6 +149,7 @@ static void register_info(CLI::App* project, OutputMode* mode_out) {
         OutputMode mode = resolve_mode(mode_out);
         if (!set_a->has_title && !set_a->has_desc && !set_a->has_license &&
             !set_a->has_copyright && !set_a->has_designer &&
+            !set_a->has_designer_id &&
             !set_a->has_cover && !set_a->has_cover_name) {
             emit_error(mode, "usage_error", "at least one field must be specified for info set");
             std::exit(to_int(ExitCode::usage_error));
@@ -156,6 +165,7 @@ static void register_info(CLI::App* project, OutputMode* mode_out) {
         if (set_a->has_license)   p.license     = set_a->license;
         if (set_a->has_copyright) p.copyright   = set_a->copyright;
         if (set_a->has_designer)  p.designer    = set_a->designer;
+        if (set_a->has_designer_id) p.designer_id = set_a->designer_id;
         if (set_a->has_cover)     p.cover_path  = set_a->cover;
         if (set_a->has_cover_name) {
             try {

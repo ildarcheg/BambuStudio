@@ -2070,3 +2070,53 @@ Two things the docs had wrong or missing:
   window. Bambu Studio's command line keeps the picture, as tested before.
 
 `reference.md`, the guide and Step 27 now say so.
+
+## 2026-12-18: 0.5.0 plate pictures signed off in Bambu Studio (Mac)
+
+The owner ran Step 27's picture check on the Mac, with the files built by the
+installed 0.5.0 on Windows. It passed, so Step 27 is signed off.
+- Cube and cone project: Preview's plate list shows the cube and the cone.
+  Plate 2's stored picture is the one set with `set-thumbnail`, so this also
+  confirms that Preview draws its own.
+- The same project with the cube replaced by a cylinder: plate 1 shows the
+  cylinder, not the cube, and the plate slices.
+- Saved from the window under a new name, it shows the cylinder in the home
+  screen's recent files, which read `Metadata/plate_1.png` from the file. The
+  CLI's own file shows plain gray there, as intended: the old cube picture is
+  gone.
+
+Still to do: the 0.5.0 build and tests on the Mac (expect 649 cases).
+
+## 2026-12-18: `project info set --designer-id` (`bambu-cli 0.5.1`)
+
+Asked for by a user of 0.5.0, on condition that a preset id causes no trouble.
+Not committed, pushed or deployed when this entry was written;
+`bambu-cli-bin` still holds 0.5.0.
+
+- `--designer-id <digits>` sets `DesignerUserId`. With `--designer` both are
+  kept; `--designer` alone still empties the id. Not digits: exit 1
+  (`store_bbs_3mf` writes the id without XML escaping). No designer name in the
+  project: exit 7.
+- `project info show` prints `designer_id` (8 fields).
+
+What was checked first (source 02.09.02.62, installed Bambu Studio 02.09.02.65):
+- **Opening:** the loader reads the id only when the project has a designer
+  name. Nothing reads it afterwards except the save.
+- **Saving:** `Plater::export_3mf` keeps the stored id when there is a designer
+  name, and never compares it with the signed-in account. Without a name it
+  writes the signed-in account's id.
+- **Uploading:** "Publish to MakerWorld" opens the website;
+  `Plater::publish_project` is empty. So any check would be on MakerWorld's
+  side.
+- **MakerWorld:** no rule, error or staff reply about the id was found. A real
+  MakerWorld file carries a 10-digit one
+  (https://github.com/ChromeTokyo/MosaicoKeyboard/pull/8). Its FAQ suggests
+  adjusting another designer's 3MF and uploading it as a profile, which should
+  leave the original designer's id in the file. That is inference, not a test.
+
+Verification (Windows, `build_v20902`): build exit 0, no `LNK4088`; **651 cases
+/ 8138 assertions, all green**. A project with a name and an id went through
+Bambu Studio's `--export-3mf` and `--slice` with both unchanged.
+
+Not done: a save in the signed-in window, a MakerWorld upload
+(`open-items.md`), the macOS build.

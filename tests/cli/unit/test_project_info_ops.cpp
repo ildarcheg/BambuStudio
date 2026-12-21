@@ -91,6 +91,39 @@ TEST_CASE("info_set / info_clear designer: also empties the stored user id",
     REQUIRE(s.model.design_info->DesignerUserId.empty());
 }
 
+TEST_CASE("info_set designer_id: kept with designer, needs a name and digits",
+          "[unit][info_set]") {
+    ProjectState s;
+    bambu_cli_unit::make_minimal_state(s);
+
+    bambu_cli::InfoSetParams id_only;
+    id_only.designer_id = "2182617837";
+    REQUIRE_THROWS_AS(bambu_cli::info_set(s, id_only), bambu_cli::InvalidStateError);
+
+    bambu_cli::InfoSetParams both;
+    both.designer    = "Zoe";
+    both.designer_id = "2182617837";
+    REQUIRE_NOTHROW(bambu_cli::info_set(s, both));
+    REQUIRE(bambu_cli::info_show(s).designer == "Zoe");
+    REQUIRE(bambu_cli::info_show(s).designer_id == "2182617837");
+
+    // Alone, it replaces the id and keeps the name.
+    id_only.designer_id = "0042";
+    REQUIRE_NOTHROW(bambu_cli::info_set(s, id_only));
+    REQUIRE(bambu_cli::info_show(s).designer == "Zoe");
+    REQUIRE(bambu_cli::info_show(s).designer_id == "0042");
+
+    for (const char* bad : {"", "12a", "-5", " 12", "1.5", "1</metadata>"}) {
+        INFO("id: '" << bad << "'");
+        id_only.designer_id = bad;
+        REQUIRE_THROWS_AS(bambu_cli::info_set(s, id_only), std::invalid_argument);
+        REQUIRE(bambu_cli::info_show(s).designer_id == "0042");
+    }
+
+    both.designer = "";
+    REQUIRE_THROWS_AS(bambu_cli::info_set(s, both), bambu_cli::InvalidStateError);
+}
+
 TEST_CASE("info_set --cover valid PNG: sets cover_file to basename",
           "[unit][c1][info_set_cover]") {
     REQUIRE(fs::exists(kPng));  // fixture must be committed
