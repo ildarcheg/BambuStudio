@@ -241,6 +241,17 @@ Other placement notes:
 * **Per part:** `config.set` with `"object": "<name>"`. It overrides the
   project value for that part only, for example `wall_loops` or
   `sparse_infill_density`. It applies to every object with that name.
+  * **Per-nozzle settings** (the speeds and accelerations,
+    `enable_overhang_speed`, `small_perimeter_threshold` and a few more) keep
+    one value per nozzle type in the template's `print_extruder_variant`, in
+    that order: 1 on an A1, 6 on an X2D, 7 on an H2D. On a part, give one
+    value per nozzle type, for example `"70,70,70,70,70,70"` on an X2D. A
+    single value changes only the first nozzle type; the others keep the
+    process preset's value.
+  * Build each printer's project from its own template. When the printer is
+    switched in Bambu Studio, a part keeps its value only on nozzle types
+    with the same name: an A1 part's `outer_wall_speed` reaches only "Direct
+    Drive Standard" on an X2D.
 * **Filament slot:** `"filament": N` on `object.add`, 1-based.
   * The slot must exist in the template; out of range is exit 1.
   * Without `filament`, the part uses slot 1.

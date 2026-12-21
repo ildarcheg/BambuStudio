@@ -138,9 +138,10 @@ or point anything at the raw build output.
   is a plain `--prefix` target of the command above and was (re)created
   on 2026-08-24 — it did not survive the Windows reinstall. Re-run the
   install after any rebuild that the consumer should pick up; there is
-  no automatic sync. **Since 2026-12-18 it holds `bambu-cli 0.5.0`**
-  (plate pictures, Designer), the `v02.09.02.62` build from
-  `build_v20902`. Earlier versions are kept for rollback: 0.4.0 in
+  no automatic sync. **Since 2026-12-21 it holds `bambu-cli 0.5.1`**
+  (`--designer-id`), the `v02.09.02.62` build from `build_v20902`.
+  Earlier versions are kept for rollback: 0.5.0 in
+  `C:\Users\ildar\Documents\bambu-cli-bin.0.5.0`, 0.4.0 in
   `C:\Users\ildar\Documents\bambu-cli-bin.0.4.0`, 0.3.0 in
   `C:\Users\ildar\Documents\bambu-cli-bin.0.3.0`, 0.2.0 in
   `C:\Users\ildar\Documents\bambu-cli-bin.0.2.0`, 0.1.0 in

@@ -2120,3 +2120,38 @@ Bambu Studio's `--export-3mf` and `--slice` with both unchanged.
 
 Not done: a save in the signed-in window, a MakerWorld upload
 (`open-items.md`), the macOS build.
+
+## 2026-12-21: `bambu-cli 0.5.1` committed, deployed and pushed
+
+- Commit `7efe3bece`: `project info set --designer-id`, and the Step 27
+  sign-off on the Mac. The code is as verified on 2026-12-18 (651 cases /
+  8138 assertions); the `build_v20902` binary was newer than every file in
+  `src/cli`.
+- Deployed: `bambu-cli-bin` holds 0.5.1, and 0.5.0 is kept in
+  `C:\Users\ildar\Documents\bambu-cli-bin.0.5.0`. Checked with the installed
+  binary: `--version`, a designer with an id, non-digits (exit 1), and
+  `--designer` alone emptying the id.
+- Pushed to `origin/master`, a fast-forward from `5ab445a20`.
+
+Still to do: the 0.5.1 build and tests on the Mac (expect 651 cases), a
+MakerWorld upload with a preset id.
+
+### Per-nozzle values on dual-nozzle printers (no CLI change)
+
+A user of 0.5.0 builds from an A1 template, sets `outer_wall_speed` "70" on an
+object, and switches the printer to an X2D in Bambu Studio. The object then
+shows the X2D preset's 500 and 50. Checked by slicing X2D projects with the
+installed Bambu Studio 02.09.02.65, both nozzles Standard or both High Flow:
+- An object's per-nozzle value (`print_options_with_variant`) is taken by its
+  position in `print_extruder_variant`. A single "70" reached only Direct
+  Drive Standard. With High Flow nozzles the outer wall ran at the preset's
+  500, limited to 278 and 153 mm/s by the filament's flow. With
+  "70,70,70,70,70,70" it ran at 70 on both.
+- Switching the A1 project to the X2D with Bambu Studio's command line kept
+  the object's value as the single "70".
+- Not tested: a filament on the second (Bowden) nozzle, which Bambu Studio's
+  command line would not place there, and the window.
+
+The owner decided against changing `config set` or converting projects between
+printers. The guide now says to give one value per nozzle type and to build
+each printer's project from its own template.
