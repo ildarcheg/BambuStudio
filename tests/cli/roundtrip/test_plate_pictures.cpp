@@ -14,8 +14,10 @@
 
 #include <catch2/catch.hpp>
 #include <boost/filesystem.hpp>
+#include <boost/nowide/fstream.hpp>
 
 #include <functional>
+#include <iterator>
 #include <regex>
 #include <string>
 #include <vector>
@@ -358,6 +360,25 @@ TEST_CASE("set_plate_thumbnail: refuses bad input and changes nothing",
     const std::string out = fresh_temp_path(".3mf");
     save(s, out);
     require_pictures(out, 1, 1);
+}
+
+// The cover tests check only the first bytes of cover_smoke.png. Until
+// 2026-12-21 it was a 1x1 PNG whose pixel data did not decompress, and they
+// never noticed. This reads it as a real picture.
+TEST_CASE("set_plate_thumbnail: the committed cover_smoke.png is a readable picture",
+          "[roundtrip][plate_pictures]") {
+    const std::string png = canonical_committed_stl_dir() + "/../cover_smoke.png";
+    boost::nowide::ifstream in(png, std::ios::binary);
+    REQUIRE(in);
+    const std::vector<uint8_t> bytes((std::istreambuf_iterator<char>(in)),
+                                     std::istreambuf_iterator<char>());
+    ProjectState s;
+    load(canonical_committed_3mf(), s);
+    add_object_to_plate(s, P1, stl("cube.stl"), "cube");
+    REQUIRE(set_plate_thumbnail(s, P1, png) == 128);
+    const std::string out = fresh_temp_path(".3mf");
+    save(s, out);
+    REQUIRE(entry(out, "plate_1.png") == decode_picture(bytes));
 }
 
 TEST_CASE("decode_png: every colour type, rows bottom-up, size limit",

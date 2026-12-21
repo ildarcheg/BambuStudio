@@ -2221,3 +2221,33 @@ Closes "the 0.5.1 build and tests on the Mac" above.
     picture is unchanged and plate 2 has the placeholder and no entries.
 - The Bambu Studio window checks and a MakerWorld upload were not run on
   the Mac.
+
+## 2026-12-21: cover picture fixtures replaced
+
+The Mac's 0.5.1 smoke test (above) found `tests/cli/fixtures/cover_smoke.png`
+unreadable. Both cover fixtures were damaged:
+- `cover_smoke.png` was a 1x1 grayscale PNG of 67 bytes. One byte of its pixel
+  data was wrong (`62` where the usual compressed single black pixel has `63`),
+  so the data didn't decompress, and the checksum didn't match either.
+- `cover_smoke.jpg` (22 bytes) held only the JPEG header and the end marker,
+  with no picture between them.
+- Nothing noticed: the cover tests check only the first bytes, and `--cover`
+  itself checks only the signature (`is_png_or_jpeg`).
+
+Both are now the same real picture, made with Pillow: 128x128 RGB, light gray
+(232,232,232) with a green square (0,174,66) at [8,8]-[55,55] and a dark bar
+(40,40,40) at rows 104-119. PNG saved with `optimize=True` (291 bytes), JPEG
+baseline at quality 90 (703 bytes). At 128x128 the PNG is also a valid
+`set-thumbnail` picture.
+
+New test `set_plate_thumbnail: the committed cover_smoke.png is a readable
+picture` (roundtrip) loads the PNG with the CLI's own reader and checks that
+the saved plate picture has its pixels. It fails on the old file and passes on
+the new one (both checked). The JPEG has no such test, because the CLI has no
+JPEG reader; Pillow reads it.
+
+No change to the CLI itself, so no new version, and `bambu-cli-bin` is
+unchanged.
+
+Verification (Windows, `build_v20902`): build exit 0, no `LNK4088`; **652
+cases / 8149 assertions, all green**. The Mac should get the same.
