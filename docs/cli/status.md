@@ -2251,3 +2251,18 @@ unchanged.
 
 Verification (Windows, `build_v20902`): build exit 0, no `LNK4088`; **652
 cases / 8149 assertions, all green**. The Mac should get the same.
+
+## 2026-12-21: cover picture fixtures confirmed on macOS
+
+Pulled `acba50408` as a fast-forward from `cccab5bb0` and rebuilt
+`bambu-cli` and `cli_tests` in `build/arm64` (`SDKROOT` pinned to
+`MacOSX26.5.sdk`): exit 0. Only `roundtrip/test_plate_pictures.cpp` was
+recompiled and `cli_tests` relinked; `bambu-cli` was not relinked. No
+warnings in `src/cli` or `tests/cli`, only the known upstream header ones.
+`cli_tests --order rand --warn NoAssertions`, with
+`plate_arrange: too-many-objects` in a second process and each process
+with its own `TMPDIR`: **652 cases / 8149 assertions, all green**, the
+same as Windows. The installed 0.5.1 now takes the new `cover_smoke.png`
+with `plate set-thumbnail` (exit 0, `plate_1.png` has its pixels), the
+step that exited 4 in the smoke test above. `bambu-cli-bin` was not
+reinstalled.
