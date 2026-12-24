@@ -22,6 +22,11 @@ namespace bambu_cli {
 enum class TextHAlign { Left, Center, Right };
 enum class TextVAlign { Top, Middle, Bottom };
 
+// "left" / "center" / "right" and "top" / "middle" / "bottom", as the 3MF
+// spells them. Throw std::invalid_argument for anything else.
+TextHAlign parse_text_halign(const std::string& name);
+TextVAlign parse_text_valign(const std::string& name);
+
 struct TextStyle {
     double     size_mm      = 10.;   // Bambu Studio's font size
     double     thickness_mm = 2.;

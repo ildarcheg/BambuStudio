@@ -54,6 +54,30 @@ void check_same_text(const Slic3r::ModelObject* got, const Slic3r::ModelObject* 
 
 } // namespace
 
+// The loader fills in filament 1 on the object; nothing may end up on the part,
+// where it would beat the object's.
+TEST_CASE("text object: a filament set after a reload is the one that prints", "[roundtrip][add_text]") {
+    ProjectState made;
+    REQUIRE(load_project(bambu_cli_test::local_reference_3mf_or_skip(), made).ok);
+    AddTextParams p;
+    p.plate     = PLATE;
+    p.text      = "Mary";
+    p.font_file = std::string(BAMBU_CLI_FONT_DIR) + "/HarmonyOS_Sans_SC_Regular.ttf";
+    add_text_object(made, p);
+    const std::string path = bambu_cli_test::fresh_temp_path("_filament.3mf");
+    REQUIRE(save_project(made, path).ok);
+    {
+        ProjectState loaded;
+        REQUIRE(load_project(path, loaded).ok);
+        CHECK(find_text(loaded)->volumes.front()->extruder_id() == 1);
+        REQUIRE(set_object_filament(loaded, "Text", 2).ok);
+        REQUIRE(save_project(loaded, path).ok);
+    }
+    ProjectState again;
+    REQUIRE(load_project(path, again).ok);
+    CHECK(find_text(again)->volumes.front()->extruder_id() == 2);
+}
+
 TEST_CASE("text object: stays the same text through saves and other changes", "[roundtrip][add_text]") {
     const std::string reference = bambu_cli_test::local_reference_3mf_or_skip();
     REQUIRE_FALSE(reference.empty());

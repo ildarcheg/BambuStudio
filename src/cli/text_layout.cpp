@@ -96,6 +96,20 @@ template <typename Fits> double largest_size(Fits fits, const std::string& limit
 
 } // namespace
 
+TextHAlign parse_text_halign(const std::string& name) {
+    if (name == "left") return TextHAlign::Left;
+    if (name == "center") return TextHAlign::Center;
+    if (name == "right") return TextHAlign::Right;
+    throw std::invalid_argument("bad horizontal alignment '" + name + "' (want left, center or right)");
+}
+
+TextVAlign parse_text_valign(const std::string& name) {
+    if (name == "top") return TextVAlign::Top;
+    if (name == "middle") return TextVAlign::Middle;
+    if (name == "bottom") return TextVAlign::Bottom;
+    throw std::invalid_argument("bad vertical alignment '" + name + "' (want top, middle or bottom)");
+}
+
 std::string normalize_text(const std::string& text) {
     std::string out;
     out.reserve(text.size());

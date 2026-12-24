@@ -17,6 +17,8 @@
 //   3. save_project(state, out_path). On failure, emit + exit.
 //   4. emit_ok(mode, "ok", success_msg).
 //
+// With save = false (a verb's --dry-run) step 3 is skipped.
+//
 // On any thrown exception from the mutator:
 //   - first consults the MutationExceptionMap override (keyed on dynamic
 //     std::type_index) and, if found, emits with the overridden
@@ -79,7 +81,8 @@ void run_mutation(OutputMode mode,
                   const std::string& in_path,
                   const std::string& out_path,
                   Mutator&& mut,
-                  const MutationExceptionMap& overrides = {})
+                  const MutationExceptionMap& overrides = {},
+                  bool save = true)
 {
     ProjectState state;
     IoResult lr = load_project(in_path, state);
@@ -97,11 +100,13 @@ void run_mutation(OutputMode mode,
         std::exit(d.exit_code);
     }
 
-    const std::string& out = out_path.empty() ? in_path : out_path;
-    IoResult sr = save_project(state, out);
-    if (!sr.ok) {
-        emit_error(mode, sr.error_code, sr.error_message);
-        std::exit(sr.exit_code);
+    if (save) {
+        const std::string& out = out_path.empty() ? in_path : out_path;
+        IoResult sr = save_project(state, out);
+        if (!sr.ok) {
+            emit_error(mode, sr.error_code, sr.error_message);
+            std::exit(sr.exit_code);
+        }
     }
 
     emit_ok(mode, "ok", success_msg);
@@ -115,7 +120,8 @@ void run_mutation(OutputMode mode,
                   const std::string& in_path,
                   const std::string& out_path,
                   Mutator&& mut,
-                  const MutationExceptionMap& overrides = {})
+                  const MutationExceptionMap& overrides = {},
+                  bool save = true)
 {
     ProjectState state;
     IoResult lr = load_project(in_path, state);
@@ -133,11 +139,13 @@ void run_mutation(OutputMode mode,
         std::exit(d.exit_code);
     }
 
-    const std::string& out = out_path.empty() ? in_path : out_path;
-    IoResult sr = save_project(state, out);
-    if (!sr.ok) {
-        emit_error(mode, sr.error_code, sr.error_message);
-        std::exit(sr.exit_code);
+    if (save) {
+        const std::string& out = out_path.empty() ? in_path : out_path;
+        IoResult sr = save_project(state, out);
+        if (!sr.ok) {
+            emit_error(mode, sr.error_code, sr.error_message);
+            std::exit(sr.exit_code);
+        }
     }
 
     emit_ok(mode, "ok", result.message, result.data);

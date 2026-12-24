@@ -184,6 +184,95 @@ bool parse_remove_all(const json& step, const char* op, const PauseTargets& t)
     return all;
 }
 
+// ---------- object.add-text field parsing ----------
+
+constexpr const char* ADD_TEXT_OP = "object.add-text";
+
+[[noreturn]] void add_text_error(const std::string& what)
+{
+    throw ManifestFieldError(std::string(ADD_TEXT_OP) + ": " + what);
+}
+
+// Each reads one optional field; <fallback> if it is absent.
+std::string text_string(const json& step, const char* key, const std::string& fallback = {})
+{
+    if (!step.contains(key)) return fallback;
+    if (!step[key].is_string()) add_text_error(std::string("'") + key + "' must be a string");
+    return step[key].get<std::string>();
+}
+double text_number(const json& step, const char* key, double fallback = 0.)
+{
+    if (!step.contains(key)) return fallback;
+    if (!step[key].is_number()) add_text_error(std::string("'") + key + "' must be a number");
+    return step[key].get<double>();
+}
+bool text_flag(const json& step, const char* key)
+{
+    if (!step.contains(key)) return false;
+    if (!step[key].is_boolean()) add_text_error(std::string("'") + key + "' must be true or false");
+    return step[key].get<bool>();
+}
+void text_pair(const json& step, const char* key, double& a, double& b)
+{
+    const json& v = step[key];
+    if (!v.is_array() || v.size() != 2 || !v[0].is_number() || !v[1].is_number())
+        add_text_error(std::string("'") + key + "' must be an array of two numbers");
+    a = v[0].get<double>();
+    b = v[1].get<double>();
+}
+
+AddTextParams parse_add_text(const json& step, const std::string& manifest_dir)
+{
+    require_only(step, {"op", "plate", "text", "font", "font_file", "size", "cap_height", "fit", "thickness", "at",
+                        "rotate", "mirror", "align", "valign", "char_gap", "line_gap", "bold", "italic", "name",
+                        "filament"});
+    for (const char* key : {"plate", "text", "thickness"})
+        if (!step.contains(key)) add_text_error(std::string("missing required field '") + key + "'");
+    if (step.contains("size") + step.contains("cap_height") + step.contains("fit") != 1)
+        add_text_error("give exactly one of 'size', 'cap_height' and 'fit'");
+    if (step.contains("font") == step.contains("font_file"))
+        add_text_error("give exactly one of 'font' and 'font_file'");
+
+    AddTextParams p;
+    p.plate     = text_string(step, "plate");
+    p.text      = text_string(step, "text");   // JSON has done the escapes
+    p.font      = text_string(step, "font");
+    p.font_file = text_string(step, "font_file");
+    if (!p.font_file.empty()) {   // relative to the manifest, as object.add's 'stl'
+        fs::path file = p.font_file;
+        if (!file.is_absolute() && !manifest_dir.empty()) file = fs::path(manifest_dir) / file;
+        p.font_file = file.string();
+    }
+    p.name          = text_string(step, "name", p.name);
+    p.style.size_mm = text_number(step, "size", p.style.size_mm);
+    if (step.contains("cap_height")) {
+        p.size_by       = AddTextParams::SizeBy::CapHeight;
+        p.cap_height_mm = text_number(step, "cap_height");
+    } else if (step.contains("fit")) {
+        p.size_by = AddTextParams::SizeBy::Box;
+        text_pair(step, "fit", p.box_w_mm, p.box_h_mm);
+    }
+    p.style.thickness_mm = text_number(step, "thickness");
+    p.style.char_gap_mm  = text_number(step, "char_gap");
+    p.style.line_gap_mm  = text_number(step, "line_gap");
+    p.style.bold         = text_flag(step, "bold");
+    p.style.italic       = text_flag(step, "italic");
+    try {
+        p.style.halign = parse_text_halign(text_string(step, "align", "center"));
+        p.style.valign = parse_text_valign(text_string(step, "valign", "middle"));
+    } catch (const ManifestFieldError&) {
+        throw;
+    } catch (const std::invalid_argument& e) {
+        add_text_error(e.what());
+    }
+    p.has_at = step.contains("at");
+    if (p.has_at) text_pair(step, "at", p.at_x, p.at_y);
+    p.rotate_deg = text_number(step, "rotate");
+    p.mirror     = text_flag(step, "mirror");
+    if (step.contains("filament")) p.filament = parse_filament(step, "filament");
+    return p;
+}
+
 // First plate named <name>, or nullptr.
 Slic3r::PlateData* find_plate(ProjectState& s, const std::string& name)
 {
@@ -477,6 +566,10 @@ HandlerRegistry::HandlerRegistry()
                             tf_ptr,
                             count,
                             nullptr);
+    };
+
+    m_handlers[ADD_TEXT_OP].fn = [](ProjectState& s, const json& step) {
+        add_text_object(s, parse_add_text(step, g_manifest_dir));
     };
 
     m_handlers["object.remove"].fn = [](ProjectState& s, const json& step) {

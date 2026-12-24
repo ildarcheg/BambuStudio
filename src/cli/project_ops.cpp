@@ -507,6 +507,10 @@ std::vector<ListedObject> list_objects(const ProjectState& state, const std::str
             lo.object_name = obj->name;
             const Slic3r::ConfigOption* eopt = obj->config.option("extruder");
             lo.extruder = eopt ? static_cast<const Slic3r::ConfigOptionInt*>(eopt)->value : 0;
+            if (obj->volumes.size() == 1 && obj->volumes.front()->is_text()) {
+                const Slic3r::TextInfo& ti = obj->volumes.front()->get_text_info();
+                lo.text = ListedText{ti.m_text, ti.m_font_name, ti.m_font_size};
+            }
             out.push_back(std::move(lo));
         }
     }

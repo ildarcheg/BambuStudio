@@ -72,6 +72,91 @@ struct ObjectAddArgs {
     std::string scale;     // uniform "s" OR per-axis "x,y[,z]"
 };
 
+struct ObjectAddTextArgs {
+    std::string in_path, plate, text, font, font_file, name = "Text", out_path;
+    std::string fit, at, align = "center", valign = "middle";
+    double      size = 0., cap_height = 0., thickness = 0., rotate = 0., char_gap = 0., line_gap = 0.;
+    bool        mirror = false, bold = false, italic = false, dry_run = false;
+    int         filament = -1;
+    CLI::Option *size_opt = nullptr, *cap_opt = nullptr, *fit_opt = nullptr, *at_opt = nullptr;
+};
+
+// "<a><sep><b>", both finite numbers.
+static bool parse_pair(const std::string& s, char sep, double& a, double& b) {
+    const size_t pos = s.find(sep);
+    return pos != std::string::npos && parse_double_strict(s.substr(0, pos), a) &&
+           parse_double_strict(s.substr(pos + 1), b);
+}
+
+static AddTextParams to_params(const ObjectAddTextArgs& a) {
+    AddTextParams p;
+    p.plate     = a.plate;
+    p.text      = unescape_text_option(a.text);
+    p.font      = a.font;
+    p.font_file = a.font_file;
+    p.name      = a.name;
+    if (a.size_opt->count() + a.cap_opt->count() + a.fit_opt->count() != 1)
+        throw std::invalid_argument("give exactly one of --size, --cap-height and --fit");
+    if (a.size_opt->count() != 0) {
+        p.style.size_mm = a.size;
+    } else if (a.cap_opt->count() != 0) {
+        p.size_by       = AddTextParams::SizeBy::CapHeight;
+        p.cap_height_mm = a.cap_height;
+    } else {
+        p.size_by = AddTextParams::SizeBy::Box;
+        if (!parse_pair(a.fit, 'x', p.box_w_mm, p.box_h_mm))
+            throw std::invalid_argument("bad --fit: " + a.fit + " (want <W>x<H> in mm, like 60x20)");
+    }
+    p.style.thickness_mm = a.thickness;
+    p.style.char_gap_mm  = a.char_gap;
+    p.style.line_gap_mm  = a.line_gap;
+    p.style.bold         = a.bold;
+    p.style.italic       = a.italic;
+    p.style.halign       = parse_text_halign(a.align);
+    p.style.valign       = parse_text_valign(a.valign);
+    p.has_at             = a.at_opt->count() != 0;
+    if (p.has_at && !parse_pair(a.at, ',', p.at_x, p.at_y))
+        throw std::invalid_argument("bad --at: " + a.at + " (want x,y in mm)");
+    p.rotate_deg = a.rotate;
+    p.mirror     = a.mirror;
+    p.filament   = a.filament;
+    return p;
+}
+
+static double round4(double v) { return std::round(v * 1e4) / 1e4; }
+
+static nlohmann::json added_text_json(const AddedText& t, bool dry_run) {
+    const auto point = [](const Slic3r::Vec3d& v) {
+        return nlohmann::json::array({round4(v.x()), round4(v.y()), round4(v.z())});
+    };
+    return {{"name", t.name},
+            {"plate", t.plate},
+            {"text", t.text},
+            {"font", t.face},
+            {"font_installed", t.font_installed ? nlohmann::json(*t.font_installed) : nlohmann::json(nullptr)},
+            {"size", round4(t.size_mm)},
+            {"cap_height", round4(t.cap_height_mm)},
+            {"width", round4(t.width_mm)},
+            {"height", round4(t.height_mm)},
+            {"anchor", nlohmann::json::array({round4(t.anchor.x()), round4(t.anchor.y())})},
+            {"bbox", {{"min", point(t.bbox.min)}, {"max", point(t.bbox.max)}}},
+            {"rotate", t.rotate_deg},
+            {"mirror", t.mirror},
+            {"notes", t.notes},
+            {"dry_run", dry_run}};
+}
+
+// The text as --text takes it: one line, line breaks as \n.
+static std::string escape_text(const std::string& text) {
+    std::string out;
+    for (char c : text) {
+        if (c == '\n') out += "\\n";
+        else if (c == '\\') out += "\\\\";
+        else out += c;
+    }
+    return out;
+}
+
 struct ObjectListArgs {
     std::string in_path;
     std::string only_plate;
@@ -130,6 +215,50 @@ void register_object_subcommands(CLI::App& app, OutputMode* mode_out) {
         });
     });
 
+    // --- object add-text ----------------------------------------------
+    auto* at = object->add_subcommand("add-text",
+                                      "add a text that stays editable in Bambu Studio's Text shape tool");
+    auto t = std::make_shared<ObjectAddTextArgs>();
+    at->add_option("in",           t->in_path,   "input .3mf")->required();
+    at->add_option("--plate",      t->plate,     "target plate name")->required();
+    at->add_option("--text",       t->text,      "the text; \\n starts a new line, \\\\ is a backslash")->required();
+    at->add_option("--font",       t->font,      "installed font, by the name Bambu Studio lists (Windows only)");
+    at->add_option("--font-file",  t->font_file, "font file (regular style) instead of --font");
+    t->size_opt = at->add_option("--size", t->size, "Bambu Studio's font size, mm");
+    t->cap_opt  = at->add_option("--cap-height", t->cap_height, "size it so that a capital H is at most this high, mm");
+    t->fit_opt  = at->add_option("--fit", t->fit, "size it to fit <W>x<H> mm, along x across the text");
+    at->add_option("--thickness",  t->thickness, "height of the letters above the bed, mm")->required();
+    t->at_opt   = at->add_option("--at", t->at, "x,y plate-local mm of the text's anchor (default: plate middle)");
+    at->add_option("--rotate",     t->rotate,    "degrees counter-clockwise, -180..180");
+    at->add_flag("--mirror",       t->mirror,    "mirror along the reading direction, before the turn");
+    at->add_option("--align",      t->align,     "left, center or right of the anchor (default center)");
+    at->add_option("--valign",     t->valign,    "top, middle or bottom at the anchor (default middle)");
+    at->add_option("--char-gap",   t->char_gap,  "extra space between letters, mm");
+    at->add_option("--line-gap",   t->line_gap,  "extra space between lines, mm");
+    at->add_flag("--bold",         t->bold,      "the tool's B button");
+    at->add_flag("--italic",       t->italic,    "the tool's I button");
+    at->add_option("--name",       t->name,      "object name (default Text)");
+    at->add_option("--filament",   t->filament,  "1-based extruder/filament slot");
+    at->add_flag("--dry-run",      t->dry_run,   "report sizes and position; write nothing");
+    at->add_option("--output",     t->out_path,  "output .3mf (defaults to in-place)");
+    at->callback([t, mode_out]() {
+        OutputMode mode = (mode_out && *mode_out == OutputMode::Json) ? OutputMode::Json : OutputMode::Text;
+        const std::string& out = t->out_path.empty() ? t->in_path : t->out_path;
+        run_mutation(mode, t->in_path, out, [&](ProjectState& state) {
+            const AddedText added = add_text_object(state, to_params(*t));
+            std::ostringstream msg;
+            if (t->dry_run)
+                msg << "dry-run: " << added.name << ": size " << round4(added.size_mm) << ", capital height "
+                    << round4(added.cap_height_mm) << ", " << round4(added.width_mm) << " x "
+                    << round4(added.height_mm) << " mm";
+            else
+                msg << "text added: " << added.name << " -> " << out;
+            if (mode == OutputMode::Text)
+                for (const std::string& note : added.notes) msg << "\nnote: " << note;
+            return MutationOutput{msg.str(), added_text_json(added, t->dry_run)};
+        }, {}, /*save=*/!t->dry_run);
+    });
+
     // --- object list --------------------------------------------------
     auto* lst = object->add_subcommand("list", "list objects (optionally per plate)");
     auto l = std::make_shared<ObjectListArgs>();
@@ -145,16 +274,23 @@ void register_object_subcommands(CLI::App& app, OutputMode* mode_out) {
         emit_list_response<ListedObject>(
             mode, "object list", "object_count", "objects", objs,
             [](const ListedObject& o) -> nlohmann::json {
-                return {
+                nlohmann::json j = {
                     {"plate",    o.plate_name},
                     {"name",     o.object_name},
                     {"extruder", o.extruder},
                 };
+                if (o.text)
+                    j["text"] = {{"text", o.text->text}, {"font", o.text->font}, {"size", round4(o.text->size)}};
+                return j;
             },
             [](std::size_t, const ListedObject& o) {
                 std::ostringstream s;
                 s << "[" << o.plate_name << "] " << o.object_name
-                  << " (extruder=" << o.extruder << ")\n";
+                  << " (extruder=" << o.extruder << ")";
+                if (o.text)
+                    s << " text=\"" << escape_text(o.text->text) << "\" font=\"" << o.text->font
+                      << "\" size=" << round4(o.text->size);
+                s << "\n";
                 return s.str();
             });
     });

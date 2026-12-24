@@ -90,7 +90,13 @@ OpResult add_object_to_plate(ProjectState& state,
                              ObjectRef* out_ref              = nullptr);
 
 // List objects per plate (returns flat list of {plate_name, object_name}).
-struct ListedObject { std::string plate_name; std::string object_name; int extruder; };
+struct ListedText { std::string text; std::string font; double size = 0.; };
+struct ListedObject {
+    std::string plate_name;
+    std::string object_name;
+    int         extruder;
+    std::optional<ListedText> text;   // set for a text object
+};
 std::vector<ListedObject> list_objects(const ProjectState& state,
                                        const std::string& only_plate = {});
 
