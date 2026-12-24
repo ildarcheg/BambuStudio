@@ -2322,3 +2322,31 @@ wall and brim settings, plate locked), and Bambu Studio 2.9.2.65 sliced it from
 the command line: exit 0, no warnings, the letters in all four layers.
 
 **Still open:** see `open-items.md`, "`object add-text` (0.6.0)".
+
+## 2026-12-24: no more abort at exit, no more temp folders (branch `fix/exit-abort`)
+
+Since the `v02.09.02.62` port, `bambu-cli` ended about once in 1000 runs with
+`0xC0000409` after it had saved the file and printed its success line.
+
+**Cause,** from crash dumps read against a link map: `~Model` hands the deletion
+of its temp folder to libslic3r's backup thread, and a command exits right after
+that. The manager's destructor, on Windows, gives up if the thread holds its
+mutex, because it expects `ExitProcess` to have ended the thread already. That
+holds for `BambuStudio.dll`, but in an `.exe` static destructors run first. The
+mutex was then destroyed under the running thread, which threw
+`boost::thread_resource_error`. The branch came with upstream's `355d71eee`
+(2026-11-06); before it the destructor waited. The earlier guess, TBB, was wrong.
+
+**Fix:** `~ProjectState` removes the folder itself, so the thread gets no work.
+No upstream change. This also ends a leak nobody had noticed: the thread never
+removed the folder, so every command left one or two under
+`%TEMP%\bamboo_model` (88,979 folders, 9.4 GB on the Windows machine, most of
+them from the stress tests of 2026-12-23).
+
+**Verification (Windows):** stress runs, eight at a time: before the fix 11
+aborts in 5,620 successful runs and 11,240 folders left; after it **0 aborts in
+12,030 successful and 3,915 failing runs**, and no folder left by a successful
+one. Five new cases that fail every time without the fix; **716 cases / 9018
+assertions, all green**.
+
+Not in the installed 0.5.1. The version stays `0.6.0`, which was not released.

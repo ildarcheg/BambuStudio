@@ -124,7 +124,7 @@ macOS: pin `SDKROOT` to `MacOSX26.5.sdk` and configure with
 `-DCMAKE_POLICY_VERSION_MINIMUM=3.5`; the recipe is in
 `docs/cli/build.md`.
 
-Last green: 711 cases / 9004 assertions on Windows (2026-12-23); the Mac's
+Last green: 716 cases / 9018 assertions on Windows (2026-12-24); the Mac's
 last run is 652 / 8149 (2026-12-21). Nearly all of the run time is one test,
 `plate_arrange: too-many-objects`; the rest can run beside it in parallel
 processes, each with its own `TEMP`.

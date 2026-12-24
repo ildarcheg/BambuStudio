@@ -64,6 +64,17 @@ static bool clear_stale_scratch(const std::string& path,
 ProjectState::~ProjectState() {
     for (auto* p : plate_data) delete p;
     plate_data.clear();
+
+    // Remove the model's temp folder here, or ~Model gives that job to
+    // libslic3r's backup thread. A command exits right after this, and on
+    // Windows the process then sometimes aborted with that thread at work
+    // (tests/cli/unit/test_project_state_cleanup.cpp has the whole story).
+    // That thread never removed the folder itself either.
+    try {
+        model.remove_backup_path_if_exist();
+    } catch (...) {
+        model.set_backup_path("detach");   // forget it: a file in it is in use
+    }
 }
 
 // Shared .bak swap (save_project step 5 and atomic_copy): rename out ->

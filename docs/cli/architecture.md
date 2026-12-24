@@ -72,6 +72,12 @@ Round-0 audit (every file, every feature, every integration point) is
   The colours of `pick_N.png` are the objects' `identify_id`s, so
   `save_project` stores with `SaveStrategy::UseLoadedId`, which keeps them.
 
+- **Closing a project.** `~ProjectState` removes the model's temp folder
+  itself. Left to `~Model`, libslic3r's backup thread would do it while the
+  process exits, and `_BBS_Backup_Manager`'s destructor (`bbs_3mf.cpp`) then
+  sometimes destroyed the mutex that thread was using: exit code `0xC0000409`
+  after a good save. Don't let a `Slic3r::Model` that has a backup path be
+  destroyed any other way.
 - **Text objects** (0.6.0). `text_font` finds and checks the font,
   `text_layout` turns text and settings into the Text tool's own mesh and
   `TextInfo`, and `add_text_object` in `project_ops` places it. The mesh is

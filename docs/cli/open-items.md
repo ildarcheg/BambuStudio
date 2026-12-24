@@ -97,17 +97,13 @@ stale here.
 
 ## Known gaps
 
-- **The CLI sometimes aborts at exit after it has succeeded** (found
-  2026-12-23, older than 0.6.0). The file is saved and the success line
-  printed, then the process ends with `0xC0000409` (abort in `ucrtbase.dll`),
-  so a script sees a failure. In a stress test: 2 of 800 `add-text` runs one at
-  a time, 1 to 6 of 3000 for `object add`, `plate arrange`, `plate auto-orient`
-  and `add-text` eight at a time, 0 of 3000 for `object list`; with the installed
-  0.5.1, 2 of 2204 `object add` runs six at a time. The Windows event
-  log has the same fault for the installed CLI on 2026-12-12 and 2026-12-14.
-  Likely, not proven: TBB worker threads during process teardown. Until it is
-  fixed, a script can treat this exit code as success if the output file is new
-  and `inspect` accepts it.
+- **A failed command leaves its temp folder behind**
+  (`<temp>/bamboo_model/<day>/<time>#<pid>#<id>`, about 100 KB for a small
+  project). Commands that succeed remove theirs since 2026-12-24. A failure
+  ends in `std::exit` inside the command, which skips `~ProjectState`.
+- **Old temp folders.** Before 2026-12-24 every command left one or two.
+  Nothing clears them, and Bambu Studio keeps its own crash-recovery folders in
+  the same place, so close it before deleting `bamboo_model`.
 - 2.08 mixed (virtual) filaments, `PlateData::mixed_filaments_info` and
   `ams_list`, are neither read nor written by the CLI. They survive a
   load/store round trip untouched. Teaching the CLI about them is a
