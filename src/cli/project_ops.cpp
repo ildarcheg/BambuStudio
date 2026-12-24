@@ -2092,31 +2092,15 @@ OpResult plate_center(ProjectState& state, const std::string& plate_name) {
     OpResult r; r.ok = true; return r;
 }
 
-// World-space min-Z across all volumes of a single instance, using each
-// volume's convex hull (typically 10-100 verts) rather than the full mesh
-// (up to ~100K verts). Mathematically equivalent — the lowest-Z vertex
-// is always extreme and therefore on the hull — but materially faster
-// for batch composition with many instances.
-//
-// Composes instance × volume transforms (matches GUI's
-// GLVolume::world_matrix at slic3r/GUI/Gizmos/GizmoObjectManipulation.cpp:38).
-// Missing the volume transform mis-drops multi-volume objects loaded
-// from a multi-part 3MF.
-static double instance_world_min_z(const Slic3r::ModelObject& obj,
-                                   const Slic3r::ModelInstance& inst) {
-    const Slic3r::Transform3d inst_m = inst.get_transformation().get_matrix();
-    double min_z = std::numeric_limits<double>::max();
-    for (const auto* mv : obj.volumes) {
-        if (!mv) continue;
-        const Slic3r::Transform3d world_m =
-            inst_m * mv->get_transformation().get_matrix();
-        const Slic3r::TriangleMesh& hull = mv->get_convex_hull();
-        for (const auto& v : hull.its.vertices) {
-            const Slic3r::Vec3d w = world_m * v.cast<double>();
-            if (w.z() < min_z) min_z = w.z();
-        }
-    }
-    return (min_z == std::numeric_limits<double>::max()) ? 0.0 : min_z;
+// Put the lowest point of the instance's model parts on z = 0. Modifiers and
+// support blockers don't count, as in ModelObject::ensure_on_bed. Clears the
+// object's cached bounding box, which ModelInstance's own setters leave alone:
+// the slicer height read from it later must be the new one.
+static void drop_instance_to_bed(Slic3r::ModelObject& obj, size_t instance_idx) {
+    auto* inst = obj.instances[instance_idx];
+    const auto off = inst->get_offset();
+    inst->set_offset(Slic3r::Vec3d(off.x(), off.y(), off.z() - obj.get_instance_min_z(instance_idx)));
+    obj.invalidate_bounding_box();
 }
 
 OpResult plate_drop_to_bed(ProjectState& state, const std::string& plate_name) {
@@ -2125,11 +2109,7 @@ OpResult plate_drop_to_bed(ProjectState& state, const std::string& plate_name) {
         OpResult r; r.ok = true; return r;
     }
     for (const auto& [oi, ii] : pairs) {
-        const auto& obj = *state.model.objects[oi];
-        auto* inst = state.model.objects[oi]->instances[ii];
-        const double mz = instance_world_min_z(obj, *inst);
-        const auto off = inst->get_offset();
-        inst->set_offset(Slic3r::Vec3d(off.x(), off.y(), off.z() - mz));
+        drop_instance_to_bed(*state.model.objects[oi], static_cast<size_t>(ii));
     }
     OpResult r; r.ok = true; return r;
 }
@@ -2168,11 +2148,8 @@ OpResult object_auto_orient(ProjectState& state,
     for (int oi : matched_obj_idx) {
         auto& obj = *state.model.objects[oi];
         for (size_t ii = 0; ii < obj.instances.size(); ++ii) {
-            auto* inst = obj.instances[ii];
-            Slic3r::orientation::orient(inst);
-            const double mz = instance_world_min_z(obj, *inst);
-            const auto off = inst->get_offset();
-            inst->set_offset(Slic3r::Vec3d(off.x(), off.y(), off.z() - mz));
+            Slic3r::orientation::orient(obj.instances[ii]);
+            drop_instance_to_bed(obj, ii);
         }
     }
     OpResult r; r.ok = true; return r;

@@ -22,41 +22,14 @@
 #include <boost/filesystem.hpp>
 
 #include <algorithm>
-#include <cstdint>
-#include <cstring>
-#include <fstream>
 #include <string>
 
 using bambu_cli::ProjectState;
+using bambu_cli_unit::write_box_stl;
 
 namespace {
 
 const std::string REF_PLATE_1 = "Plate 01 test";
-
-// Binary STL of the axis-aligned box [x0,x1] x [y0,y1] x [z0,z1].
-std::string write_box_stl(const std::string& tag,
-                          float x0, float y0, float z0,
-                          float x1, float y1, float z1) {
-    const std::string path = bambu_cli_test::fresh_temp_path("_" + tag + ".stl");
-    const float v[8][3] = {{x0, y0, z0}, {x1, y0, z0}, {x1, y1, z0}, {x0, y1, z0},
-                           {x0, y0, z1}, {x1, y0, z1}, {x1, y1, z1}, {x0, y1, z1}};
-    const int f[12][3] = {{0, 2, 1}, {0, 3, 2}, {4, 5, 6}, {4, 6, 7}, {0, 1, 5}, {0, 5, 4},
-                          {1, 2, 6}, {1, 6, 5}, {2, 3, 7}, {2, 7, 6}, {3, 0, 4}, {3, 4, 7}};
-    std::ofstream os(path, std::ios::binary);
-    char header[80] = {};
-    os.write(header, sizeof(header));
-    const uint32_t n = 12;
-    os.write(reinterpret_cast<const char*>(&n), sizeof(n));
-    for (const auto& tri : f) {
-        const float normal[3] = {0, 0, 0};
-        os.write(reinterpret_cast<const char*>(normal), sizeof(normal));
-        for (int i : tri) os.write(reinterpret_cast<const char*>(v[i]), sizeof(v[i]));
-        const uint16_t attr = 0;
-        os.write(reinterpret_cast<const char*>(&attr), sizeof(attr));
-    }
-    REQUIRE(os.good());
-    return path;
-}
 
 struct Bed { double min_x, min_y, max_x, max_y; };
 

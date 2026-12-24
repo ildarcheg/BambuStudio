@@ -319,6 +319,70 @@ TEST_CASE("object_auto_orient: unknown name -> std::out_of_range",
                       std::out_of_range);
 }
 
+TEST_CASE("drop-to-bed ignores modifiers", "[unit][plate_layout][taper]") {
+    ProjectState s;
+    bambu_cli_unit::load_reference_into(s);
+    Slic3r::ModelObject* object = bambu_cli_unit::add_box_with_low_modifier(s, REF_PLATE_1);
+
+    REQUIRE(bambu_cli::plate_drop_to_bed(s, REF_PLATE_1).ok);
+    CHECK(object->get_min_z() == Approx(0.).margin(1e-6));
+
+    Slic3r::ModelInstance* inst = object->instances.front();
+    inst->set_offset(inst->get_offset() + Slic3r::Vec3d(0, 0, 7));
+    REQUIRE(bambu_cli::plate_drop_to_bed(s, REF_PLATE_1).ok);
+    CHECK(object->get_min_z() == Approx(0.).margin(1e-6));
+}
+
+TEST_CASE("auto-orient leaves the part, not its modifier, on the bed",
+          "[unit][plate_layout][taper]") {
+    ProjectState s;
+    bambu_cli_unit::load_reference_into(s);
+    Slic3r::ModelObject* object = bambu_cli_unit::add_box_with_low_modifier(s, REF_PLATE_1);
+
+    REQUIRE(bambu_cli::object_auto_orient(s, "tower").ok);
+    CHECK(object->get_min_z() == Approx(0.).margin(1e-3));
+    REQUIRE(bambu_cli::plate_auto_orient(s, REF_PLATE_1).ok);
+    CHECK(object->get_min_z() == Approx(0.).margin(1e-3));
+}
+
+// ModelObject::bounding_box() is cached, and ModelInstance's setters don't
+// clear the cache. The slicer height read from it decides whether an object's
+// layer heights still fit.
+TEST_CASE("a moved object's cached height is dropped", "[unit][plate_layout][taper]") {
+    ProjectState s;
+    bambu_cli_unit::load_reference_into(s);
+    bambu_cli::ManualTransform tf;
+
+    SECTION("plate drop-to-bed") {
+        tf.has_translate = true;
+        tf.tx = tf.ty = 128;   // z 0: half sunk
+        REQUIRE(bambu_cli::add_object_to_plate(
+            s, REF_PLATE_1, bambu_cli_unit::write_box_stl("tower", 0, 0, 0, 20, 20, 30),
+            "tower", -1, &tf).ok);
+        const Slic3r::ModelObject* object = s.model.objects.back();
+        REQUIRE(object->bounding_box().max.z() == Approx(15.));
+        REQUIRE(bambu_cli::plate_drop_to_bed(s, REF_PLATE_1).ok);
+        CHECK(object->bounding_box().max.z() == Approx(30.));
+    }
+    SECTION("auto-orient") {
+        tf.has_translate = tf.has_rotate = true;
+        tf.tx = tf.ty = 128;
+        tf.rx = 30;
+        REQUIRE(bambu_cli::add_object_to_plate(
+            s, REF_PLATE_1, bambu_cli_unit::write_cone_stl("cone", 10, 30), "cone", -1, &tf).ok);
+        REQUIRE(bambu_cli::plate_drop_to_bed(s, REF_PLATE_1).ok);
+        Slic3r::ModelObject* object = s.model.objects.back();
+        REQUIRE(object->bounding_box().max.z() == Approx(35.9808).margin(0.01));
+        const bool whole_plate = GENERATE(false, true);
+        if (whole_plate) REQUIRE(bambu_cli::plate_auto_orient(s, REF_PLATE_1).ok);
+        else             REQUIRE(bambu_cli::object_auto_orient(s, "cone").ok);
+        const double cached = object->bounding_box().max.z();
+        object->invalidate_bounding_box();
+        CHECK(cached == Approx(object->bounding_box().max.z()));
+        CHECK(cached != Approx(35.9808).margin(0.01));
+    }
+}
+
 TEST_CASE("plate_arrange: two overlapping copies become non-overlapping",
           "[unit][plate_layout]") {
     ProjectState s;
