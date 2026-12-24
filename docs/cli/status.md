@@ -2350,3 +2350,19 @@ one. Five new cases that fail every time without the fix; **716 cases / 9018
 assertions, all green**.
 
 Not in the installed 0.5.1. The version stays `0.6.0`, which was not released.
+
+### Deployed to `bambu-cli-bin` (Windows, 2026-12-24)
+
+At the user's request, from the branch `fix/exit-abort` (which contains
+`feat/object-add-text`), before the two branches are merged and before
+`add-text` is signed off. The reason is the abort at exit in 0.5.1.
+
+- 0.5.1 copied to `C:\Users\ildar\Documents\bambu-cli-bin.0.5.1`, then the
+  component install: 13 files, `bambu-cli 0.6.0`, the same binary that passed
+  the stress runs.
+- The post-build smoke passed. One 10-step manifest (two plates, three parts,
+  settings, arrange, center, drop-to-bed) run with both versions gave the same
+  project, apart from ids and dates that differ on every run and the order of
+  some entries, which also differs between runs of 0.5.1.
+- None of the 426 `abox` project files checked has a locked plate, so the new
+  refusal doesn't affect them.

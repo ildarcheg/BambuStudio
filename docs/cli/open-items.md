@@ -82,7 +82,9 @@ stale here.
   are not compared with it yet. The user makes `text-one-line.3mf`,
   `text-two-lines.3mf` and `text-styled.3mf`; blank the `DesignerUserId`, put
   them into that folder, and the `[text_layout]` test checks them without a
-  code change. Don't deploy 0.6.0 for those options before that. Save
+  code change. 0.6.0 is installed since 2026-12-24 (the user's
+  decision, for the exit fix); don't use those options for real orders before
+  that. Save
   `text-styled.3mf` in the session that made the text, without opening the text
   again: a reopened text gets a few font units more between its letters, which
   can exceed the test's 0.02 mm. (The review recomputed 162 layouts of 1 to 3
