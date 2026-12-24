@@ -70,6 +70,7 @@ set(BAMBU_CLI_TEST_SOURCES
     unit/test_pause_messages.cpp
     unit/test_plate_custom_gcode.cpp
     unit/test_apply_custom_gcode.cpp
+    unit/test_text_font.cpp
     # Roundtrip tests: in-process load -> mutate -> save -> reload cycles.
     # Ported from OrcaSlicer tests/cli/roundtrip/ as cross-project convergence
     # (2026-05-22).
@@ -107,6 +108,7 @@ target_compile_definitions(cli_tests PRIVATE
     BAMBU_CLI_LOCAL_REFERENCE_3MF="${BAMBU_CLI_REFERENCE_3MF}"
     BAMBU_CLI_LOCAL_STL_DIR="${BAMBU_CLI_STL_DIR}"
     BAMBU_CLI_SRC_DIR="${CMAKE_SOURCE_DIR}/src/cli"
+    BAMBU_CLI_FONT_DIR="${CMAKE_SOURCE_DIR}/resources/fonts"
 )
 add_dependencies(cli_tests bambu-cli)
 set_target_properties(cli_tests PROPERTIES

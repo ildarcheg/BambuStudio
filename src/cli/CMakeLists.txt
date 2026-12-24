@@ -39,6 +39,7 @@ set(BAMBU_CLI_CORE_SOURCES
     plate_pictures.cpp
     project_ops.cpp
     project_tab_ops.cpp
+    text_font.cpp
     commands/project.cpp
     commands/project_apply.cpp
     commands/project_tab.cpp
@@ -68,6 +69,7 @@ target_link_libraries(bambu_cli_core PUBLIC
 )
 if(WIN32)
     target_link_libraries(bambu_cli_core PUBLIC bcrypt)   # boost::uuids on Windows
+    target_link_libraries(bambu_cli_core PUBLIC gdi32)    # text_font.cpp: fonts by face name
 endif()
 
 # IMPORTED-target Debug/Release mapping insurance (build_environment memory).
