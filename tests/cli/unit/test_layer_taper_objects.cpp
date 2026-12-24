@@ -100,6 +100,15 @@ TEST_CASE("set-taper: report and stored heights", "[unit][taper]") {
         CHECK(report.end_height == Approx(0.154).margin(1e-4));
         CHECK(report.top == Approx(30.054).margin(1e-4));
     }
+    SECTION("the last thinner layer is above the top, so it isn't printed") {
+        TaperParams p = from(20);
+        p.step = 0.0015;
+        const auto report = set_object_taper(state, "tower", p).at(0);
+        CHECK(report.layers == 167);
+        CHECK(report.top == Approx(29.983).margin(1e-4));
+        CHECK(report.to == Approx(29.983).margin(1e-4));
+        CHECK(report.end_height == Approx(0.0995).margin(1e-4));
+    }
     SECTION("precise_z_height stretches the last five layers") {
         set_project(state, "precise_z_height", "1");
         const auto stretched = set_object_taper(state, "tower", to_24_by_002()).at(0);

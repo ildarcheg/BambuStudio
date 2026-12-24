@@ -929,6 +929,60 @@ letters stay bold. If they turn thin, that is the known reset (reference,
 
 ---
 
+## Step 29: thinner layers towards the top (0.7.0)
+
+Sets a slope on a box and on a tilted cone. That Bambu Studio slices exactly
+the reported layers can be checked without its window; how its Variable Layer
+Height panel shows and edits them can't.
+
+```powershell
+$root = "$env:USERPROFILE\Documents\bambu-cli-signoff\taper-0.7.0"
+New-Item -ItemType Directory -Force $root | Out-Null
+$tmpl  = "$pwd\tests\cli\fixtures\local\temp_project_for_bambu_studio.3mf"
+$stls  = "$pwd\tests\cli\fixtures\stls"
+$plate = '--plate','Plate 01 test'
+& $cli object add $tmpl @plate --stl "$stls\cube.stl" --name tower --scale 2,2,3 --translate 128,128,15 --taper-from 20 --output "$root\tower.3mf"
+& $cli object add $tmpl @plate --stl "$stls\cone.stl" --name cone --scale 2,2,3 --rotate 30,0,0 --translate 128,128,15 --output "$root\cone.3mf"
+& $cli plate drop-to-bed "$root\cone.3mf" @plate
+& $cli object set-taper "$root\cone.3mf" --name cone --taper-from 20
+& $cli object list "$root\tower.3mf"
+
+$bs = "C:\Program Files\Bambu Studio\bambu-studio.exe"
+New-Item -ItemType Directory -Force "$env:TEMP\bambu-taper-signoff\data" | Out-Null   # Bambu Studio doesn't make its folders
+foreach ($n in 'tower','cone') {
+  New-Item -ItemType Directory -Force "$env:TEMP\bambu-taper-signoff\$n" | Out-Null
+  Start-Process -Wait $bs "--datadir `"$env:TEMP\bambu-taper-signoff\data`" --slice 1 --outputdir `"$env:TEMP\bambu-taper-signoff\$n`" --export-3mf out.3mf `"$root\$n.3mf`""
+  $z = Select-String -Path "$env:TEMP\bambu-taper-signoff\$n\plate_1.gcode" -Pattern '^; Z_HEIGHT: ([\d.]+)'
+  "$n : $($z.Count) layers, top $($z[-1].Matches[0].Groups[1].Value)"
+}
+```
+
+**Expected:** every command exits 0. The first prints `taper: 172 layers; 0.2 mm
+up to z 20, then about 0.0017 mm thinner per layer up to z 30; the last layer is
+0.08 mm`, `set-taper` prints 179 layers up to z 30.9808, and the list shows
+`layer-heights=0.08-0.2 layers=172`. Sliced: `tower : 172 layers, top 30` and
+`cone : 173 layers, top 30.4781`; the tip of the cone is too small to print.
+
+**[BS check] A (the panel shows it).** Open `tower.3mf`, select the box and click
+the Variable layer height tool. The curve is straight up to 20 mm and then leans
+towards thinner layers up to the top.
+
+[ ] open-and-verify in Bambu Studio
+
+**[BS check] B (the panel edits it).** Drag on the curve, then click Smooth, then
+Reset. The curve follows; Reset gives even 0.2 mm layers.
+
+[ ] open-and-verify in Bambu Studio
+
+**[BS check] C (slice, save, reopen).** Open `tower.3mf` again without changing
+it and slice. In the preview, with colours by layer height, the layers get
+thinner above 20 mm; there are 172. Save under another name, reopen: the curve
+is still there.
+
+[ ] open-and-verify in Bambu Studio
+
+---
+
 ## Cleanup
 
 ```powershell
@@ -937,6 +991,7 @@ Remove-Item "$env:TEMP\bambu-m12-signoff" -Recurse -Force -ErrorAction SilentlyC
 Remove-Item "$env:TEMP\bambu-gcode-signoff" -Recurse -Force -ErrorAction SilentlyContinue
 Remove-Item "$env:TEMP\bambu-pause-signoff" -Recurse -Force -ErrorAction SilentlyContinue
 Remove-Item "$env:TEMP\bambu-pictures-signoff" -Recurse -Force -ErrorAction SilentlyContinue
+Remove-Item "$env:TEMP\bambu-taper-signoff" -Recurse -Force -ErrorAction SilentlyContinue
 ```
 
 ---

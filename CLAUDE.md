@@ -66,6 +66,12 @@ machine that wrote it.
   (`src/cli/text_layout.hpp`). With an exact mirror Bambu Studio resizes or
   un-mirrors the text at the buyer's first edit. The layout code is a copy of
   GUI code: `docs/cli/porting.md`, "Copied from the GUI".
+- **Layer heights (0.7.0):** the last pair of an object's
+  `layer_height_profile` must sit at `bounding_box().max.z()`, or the slicer
+  silently drops the list. That box is cached and too tall for tilted objects:
+  call `invalidate_bounding_box()` after moving or turning an instance, and use
+  `get_max_z()` / `get_min_z()` for what the user sees
+  (`src/cli/layer_taper.hpp`).
 - **stdout is output only:** a Boost.Log sink sends libslic3r's log to
   stderr, fatal-only unless `--verbose`. Without a sink, Boost.Log's
   fallback prints to stdout and breaks `--json`.
@@ -124,8 +130,9 @@ macOS: pin `SDKROOT` to `MacOSX26.5.sdk` and configure with
 `-DCMAKE_POLICY_VERSION_MINIMUM=3.5`; the recipe is in
 `docs/cli/build.md`.
 
-Last green (0.6.1, 2026-12-24): 721 cases / 9123 assertions on Windows, 718 /
-9020 on the Mac; the difference is the tests for one system only.
+Last green (0.7.0, 2026-12-24): 748 cases / 16065 assertions on Windows. The Mac
+last ran 0.6.1: 718 / 9020, when Windows had 721 / 9123; the difference is the
+tests for one system only.
 Nearly all of the run time is one test, `plate_arrange: too-many-objects`;
 the rest can run beside it in parallel processes, each with its own `TEMP`.
 

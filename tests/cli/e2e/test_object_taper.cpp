@@ -24,7 +24,7 @@ using Args = std::vector<std::string>;
 
 const std::string PLATE = "Plate 01 test";
 const std::string LINE_172 =
-    "taper: 172 layers; 0.2 mm up to z 20, then about 0.0017 mm thinner per layer, down to 0.08 mm at z 30";
+    "taper: 172 layers; 0.2 mm up to z 20, then about 0.0017 mm thinner per layer up to z 30; the last layer is 0.08 mm";
 
 std::string project() {
     const std::string reference = local_reference_3mf_or_skip();
@@ -90,6 +90,11 @@ TEST_CASE("object add --taper-from", "[e2e][taper]") {
     CHECK(count(run_text(add(file, {"--taper-from", "20", "--count", "3"})), "taper: ") == 1);
 
     CHECK_FALSE(run_json(add(file)).contains("data"));
+
+    // precise_z_height stretches the last layers, so the slope doesn't end in the last one.
+    run_text({"config", "set", file, "--key", "precise_z_height", "--value", "1"});
+    CHECK_THAT(run_text(add(file, {"--taper-from", "20", "--taper-to", "24", "--taper-step", "0.002"})),
+               Contains("up to z 24.048; the last layer is 0.1432 mm"));
 }
 
 TEST_CASE("object set-taper and remove-taper", "[e2e][taper]") {

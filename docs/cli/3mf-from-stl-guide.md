@@ -297,6 +297,40 @@ The recipe for a name standing free in the open middle of a part:
   warning. Prefer a font that both Windows and macOS have.
 * Prefer the regular style: Bambu Studio can lose `bold` at the first edit.
 
+## Thinner layers towards the top
+
+A curved or sloped top looks smoother with thin layers, but a whole part in thin
+layers takes much longer. A slope keeps the normal layer height up to a height
+you choose and makes each layer above it slightly thinner:
+
+```
+bambu-cli object add project.3mf --plate Main --stl tower.stl --taper-from 20
+```
+
+On a 30 mm part with 0.2 mm layers that is 100 normal layers, then 72 that go
+down to the printer's minimum (0.08 mm on an A1) at the top. `--taper-to`,
+`--taper-step` and `--taper-min` shape it; see the reference,
+[object set-taper](reference.md#object-set-taper).
+
+* **Set it last.** Bambu Studio silently ignores the slope if the part's height,
+  the first layer height or the printer changes afterwards. The CLI gives a
+  note, and `apply` fails.
+* **Parts placed with `translate`** need three steps, because the part isn't on
+  the bed until it is dropped:
+
+  ```
+  {"op": "object.add", "plate": "Main", "stl": "tower.stl", "name": "tower", "translate": {"x": 80, "y": 128}},
+  {"op": "plate.drop-to-bed", "plate": "Main"},
+  {"op": "object.set-taper", "name": "tower", "taper": {"from": 20}}
+  ```
+
+  Without `translate`, put `"taper": {"from": 20}` into `object.add` and use
+  `plate.arrange` to spread the parts.
+* **Pauses** come after the slope, by `z` and not by layer number.
+* **Several filaments on a plate** mean a prime tower. All parts then need the
+  same layers wherever they are printed at the same height: start the slope
+  above the shorter parts, or give parts of the same height the same slope.
+
 ## Pauses (magnets, nuts, inserts)
 
 A pause stops the printer between two layers so someone can drop a magnet

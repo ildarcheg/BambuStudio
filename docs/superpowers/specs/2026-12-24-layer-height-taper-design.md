@@ -100,10 +100,11 @@ point, also when it is tilted.
 ### Output
 
 - Text, added to the normal success line:
-  `taper: 172 layers; 0.2 mm up to z 20, then about 0.0017 mm thinner per layer, down to 0.08 mm at z 30`
+  `taper: 172 layers; 0.2 mm up to z 20, then about 0.0017 mm thinner per layer up to z 30; the last layer is 0.08 mm`
 - JSON `data.tapers`, one entry per object:
   `{"name": "tower", "from": 20.0, "to": 30.0, "layer_height": 0.2, "end_height": 0.08, "step": 0.0017, "layers": 172, "top": 30.0}`.
-  `from` and `to` are the layer tops where thinning really starts and ends.
+  `from` and `to` are the layer tops where thinning really starts and ends;
+  `end_height` is the last printed layer, which `precise_z_height` can stretch.
 - `project apply`: one such line per slope, starting with its step
   (`step 2: taper: ...`), and `data.tapers` with the same entries plus
   `"manifest_step": 2`. Also on `--dry-run`.

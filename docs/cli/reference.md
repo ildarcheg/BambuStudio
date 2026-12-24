@@ -1,8 +1,10 @@
 # bambu-cli command reference
 
 Every command, option, output and exit code of `bambu-cli`, for any project
-that uses it. This page describes `bambu-cli 0.6.1`, whose only change is that
-`--font-file` takes fonts with Macintosh names only. `object add-text`, the
+that uses it. This page describes `bambu-cli 0.7.0`. The layer height taper
+(`object add --taper-from`, `set-taper`, `remove-taper`, their manifest ops and
+notes) was checked against that binary on 2026-12-24. 0.6.1 only made
+`--font-file` take fonts with Macintosh names only. `object add-text`, the
 plate lock and their manifest ops were checked against 0.6.0 on
 2026-12-23; `--designer-id` was
 checked against that binary on 2026-12-18; `set-thumbnail`, the plate picture
@@ -31,7 +33,7 @@ lookup table behind it.
   `add-pause`, `remove-pause`, `list-pauses`;
   [custom G-code](#plate-custom-g-code): `add-gcode`, `remove-gcode`
 - [object](#object): `add`, `add-text`, `list`, `remove`, `set-filament`,
-  `split-to-parts`, `merge-parts`, `auto-orient`
+  `set-taper`, `remove-taper`, `split-to-parts`, `merge-parts`, `auto-orient`
 - [config](#config): `set`, `unset`, `list`
 - [Manifest format (`project apply`)](#manifest-format-project-apply)
 - [Coordinates and placement](#coordinates-and-placement)
@@ -148,7 +150,12 @@ duplicate_name: plate 'Second' already exists
 - `message` is the same text as text mode.
 - `data` is present only for commands that return data. The data shapes
   are listed under each command. Commands that only change the file return
-  no `data`.
+  no `data`, unless there is a note.
+- **Notes** are things you should know about a run that succeeded. Text mode
+  prints one `note: <text>` line each after the message; JSON mode lists them in
+  `data.notes`. Any command that changes a file can give one: it says so when an
+  object's variable layer heights no longer fit (see
+  [Keeping a slope](#keeping-a-slope)).
 - Error objects can carry extra top-level keys. `project apply` adds `step`
   (1-based) and `op`, and for a batch `config.set` or `config.unset` also
   `failing_key`:
@@ -171,7 +178,7 @@ Judge success by the exit code. In `--verbose` mode, some log lines say
 | 4 | `bad_config` | Unknown setting key or invalid value, a system-managed key, a cover that isn't PNG/JPEG, a plate thumbnail that isn't a usable PNG, an invalid aux name, a field that can't be cleared, a font that isn't installed or can't be used, or a character the font can't draw. |
 | 5 | `duplicate_name` | Plate name already used, or a merge target part name already used. Also an aux file name already used by different content without `--force`, or a pause (or custom G-code) already on that layer. |
 | 6 | `unknown_reference` | Plate, object, part, aux entry or set key not found, or nothing where `remove-pause` or `remove-gcode` looked. |
-| 7 | `invalid_state` | The operation can't apply in the current state: a plate that isn't empty, a mesh that won't split, parts that can't merge, a text object to split or merge, a locked plate to arrange, center or auto-orient, an orientation failure, `--designer-id` in a project without a designer, a pause or custom G-code the plate can't take (see [Plate pauses](#plate-pauses)), or a pause G-code key that pauses still need. |
+| 7 | `invalid_state` | The operation can't apply in the current state: a plate that isn't empty, a mesh that won't split, parts that can't merge, a text object to split or merge, a locked plate to arrange, center or auto-orient, an orientation failure, `--designer-id` in a project without a designer, a pause or custom G-code the plate can't take (see [Plate pauses](#plate-pauses)), an object that can't take a slope (see [object set-taper](#object-set-taper)), or a pause G-code key that pauses still need. |
 | 8 | `invariant_violation` | The saved file failed a post-write check; nothing was replaced. |
 | 9 | `placement_failure` | A manually placed object or a text is off the bed, or `plate arrange` can't fit the objects. |
 
@@ -362,7 +369,7 @@ bambu-cli plate auto-orient <in.3mf> --plate <name>         [--output <out>]
 | `rename` | Renames a plate. | 6: `--from` not found; 5: `--to` in use; 1: empty `--to` | `plate renamed: <old> -> <new> in <file>` |
 | `list` | Lists plates in order. | | one `<n>  <name>` per line, 1-based |
 | `center` | Moves **each** object on the plate so its centre is over the plate centre, in XY only. Several objects end up stacked; use `arrange` for those. | 6 | `plate centered: <name>` |
-| `drop-to-bed` | Moves each object down or up until its lowest point is at z=0. XY is unchanged. | 6 | `plate dropped-to-bed: <name>` |
+| `drop-to-bed` | Moves each object down or up until its lowest point is at z=0. XY is unchanged. Modifiers and support blockers don't count (since 0.7.0; before, one that reached below the part lifted it off the bed). | 6 | `plate dropped-to-bed: <name>` |
 | `arrange` | Lays the plate's objects out without overlap, like Bambu Studio's per-plate Arrange button. It uses the project's bed shape, excluded areas and spacing settings, may rotate objects about Z, and keeps their height. | 6; 9: objects don't fit; 1: unusable bed shape | `plate arranged: <name>` |
 | `auto-orient` | Picks an orientation for every object on the plate (as `object auto-orient` does), then rests each on the bed. It doesn't centre or arrange them. | 6; 7: orientation failed | `plate auto-oriented: <name>` |
 
@@ -726,6 +733,7 @@ never removes a pause or any other item in the same window.
 bambu-cli object add <in.3mf> --plate <plate> --stl <file.stl>
                      [--name <name>] [--filament <slot>] [--count <n>]
                      [--translate x,y[,z]] [--rotate rx,ry[,rz]] [--scale s | sx,sy[,sz]]
+                     [--taper-from <mm> [--taper-to <mm>] [--taper-step <mm>] [--taper-min <mm>]]
                      [--output <out>]
 ```
 
@@ -750,9 +758,15 @@ Adds an STL as a new object on a plate.
       the bed check.
     - Bed check: if the object's scaled footprint (rotation ignored),
       centred on `--translate`, isn't on the plate, the command exits 9.
+- `--taper-from` and its companions print the upper part with thinner and
+  thinner layers. Everything about them is under
+  [object set-taper](#object-set-taper). They need the object to rest on the
+  bed, so with `--translate` give the `z` too (half the object's height), or use
+  `set-taper` after `plate drop-to-bed`.
 - Errors: 2 (STL missing), 6 (plate not found), 1 (slot out of range,
-  malformed vector), 9 (off the bed).
-- Text: `object added: <name> -> <file>`
+  malformed vector), 9 (off the bed), and those of `set-taper`.
+- Text: `object added: <name> -> <file>`, and the `taper:` line of `set-taper`.
+  JSON has `data` only with a slope.
 
 ### object add-text
 
@@ -868,6 +882,12 @@ Lists every object, copies included, in project order.
 - A text object (0.6.0) also has ` text="John &\nMary" font="Segoe Script" size=11`
   at the end of its line, with line breaks as `\n`, and in JSON
   `"text": {"text": "John &\nMary", "font": "Segoe Script", "size": 11.0}`.
+- An object with variable layer heights (0.7.0), made here or in Bambu Studio,
+  also has ` layer-heights=0.08-0.2 layers=172` at the end of its line, or
+  ` layer-heights=ignored` when Bambu Studio would not use them. JSON:
+  `"layer_heights": {"min": 0.08, "max": 0.2, "layers": 172, "applies": true}`.
+  `layers` is `null` when `applies` is `false`; both are `null` in
+  `multi_nozzle_diameter_mode`, where the CLI can't tell.
 - With `--plate`, only objects on that plate are listed. An unknown plate
   name gives an empty list and exit 0.
 
@@ -892,6 +912,96 @@ bambu-cli object set-filament <in.3mf> --name <name> --filament <slot> [--part <
 - Errors: 6 (object not found, or no such part), 1 (slot out of range).
 - Text: `set-filament: <name> -> <slot>`, or
   `set-filament: <name> part '<part>' -> <slot>`
+
+### object set-taper
+
+```
+bambu-cli object set-taper <in.3mf> --name <name> --taper-from <mm>
+                           [--taper-to <mm>] [--taper-step <mm>] [--taper-min <mm>] [--output <out>]
+```
+
+Prints the upper part of every object with that name with layers that get
+slightly thinner one after another. Below `--taper-from` the layers keep the
+object's normal height. The heights are stored as Bambu Studio's own variable
+layer heights, the ones its Variable Layer Height panel edits. Any the object
+had are replaced, with a note.
+
+| Option | Meaning | Default |
+|---|---|---|
+| `--taper-from` | Where thinning starts, mm above the bed. Between two layer tops, the next one counts. | required |
+| `--taper-to` | Where thinning ends, mm above the bed. | the object's top |
+| `--taper-step` | How much thinner each layer is than the one below, 0.0001 or more. | worked out so that the thinnest layer is reached at `--taper-to` |
+| `--taper-min` | The thinnest layer. | the printer's minimum (`min_layer_height`; 0.08 on an A1 with a 0.4 mm nozzle) |
+
+- With `--taper-step`, thinning stops at the thinnest layer or at
+  `--taper-to`, whichever comes first. Above that, layers keep the last height.
+- Without it, the slope ends exactly at `--taper-to`. From 0.2 to 0.08 mm it
+  needs at least 0.16 mm.
+- The first layer always has the project's first layer height.
+- "The object's top" is its real highest point, also when it is tilted.
+- Text: `taper set: <name>`, then one line for each different slope:
+
+  ```
+  taper: 172 layers; 0.2 mm up to z 20, then about 0.0017 mm thinner per layer up to z 30; the last layer is 0.08 mm
+  ```
+- JSON `data`, one entry per object:
+
+  ```
+  {"tapers": [{"name": "tower", "from": 20.0, "to": 30.0, "layer_height": 0.2, "end_height": 0.08,
+               "step": 0.0017, "layers": 172, "top": 30.0}]}
+  ```
+
+  `from` and `to` are the layer tops where thinning really starts and ends,
+  `end_height` the last printed layer, `top` where it ends. They are what Bambu
+  Studio slices, except that a pointed or domed top can lose its last few
+  layers there.
+- Errors:
+  - 6: object not found.
+  - 1: a value out of range (the message has the range); no even slope fits the
+    length; or no printed layer would get thinner.
+  - 7: the object doesn't rest on the bed (run `plate drop-to-bed` first); it
+    has a raft; `multi_nozzle_diameter_mode` is on; its layer height is already
+    the printer's minimum; or Bambu Studio would ignore the heights, for example
+    because the first layer height is outside the nozzle's limits.
+
+#### Keeping a slope
+
+**Set the slope last.** Bambu Studio silently goes back to even layers when the
+object's height, the first layer height or the nozzle's limits no longer match
+the stored heights. `plate drop-to-bed`, both `auto-orient` commands, `config`
+and `object set-filament` can cause that. A new `layer_height` doesn't: the
+stored heights stay, so the lower part keeps the old one.
+
+- A command that does this still succeeds, with a note:
+  `note: object 'tower': Bambu Studio will ignore its layer heights (the object's height changed); run object set-taper again`
+- In `project apply`, a slope set by the same run makes the run fail instead
+  (see [Manifest format](#manifest-format-project-apply)).
+- `plate arrange` and `plate center` are safe.
+
+**On the plate:**
+- **Prime tower:** slicing fails if two objects have different layers at the
+  same height. A slope that starts above the other objects is fine, and so is
+  the same slope on objects of the same height.
+- **Pauses and custom G-code:** `--layer` is refused on a plate with variable
+  layer heights; use `--z`. Set the slope before adding them.
+- **Tree supports:** with the organic style chosen, slicing fails. With the
+  default style, a slope changes the supports from organic to hybrid trees.
+- **`precise_z_height`** stretches the last five layers a little.
+- **Height ranges** made in Bambu Studio no longer set the layer height of an
+  object with a slope; their other settings still count.
+
+### object remove-taper
+
+```
+bambu-cli object remove-taper <in.3mf> --name <name> [--output <out>]
+```
+
+Clears the variable layer heights of every object with that name, also ones
+made in Bambu Studio.
+
+- Exit 6: object not found.
+- Text: `taper removed: <name>`, or `no variable layer heights on: <name>`
+  (exit 0) if there were none.
 
 ### object split-to-parts
 
@@ -937,7 +1047,7 @@ bambu-cli object auto-orient <in.3mf> --name <name> [--output <out>]
 ```
 
 Picks a print orientation for every object with that name, using Bambu
-Studio's auto-orient, then rests each on z=0.
+Studio's auto-orient, then rests each on z=0 as `plate drop-to-bed` does.
 
 - It doesn't centre the object; follow with `plate center` or
   `plate arrange`.
@@ -1047,10 +1157,12 @@ A UTF-8 JSON file:
 | `plate.remove-pause` | `plate`, plus `layers` and/or `z`, **or** `"all": true` | |
 | `plate.add-gcode` | `plate`, plus `layers` and/or `z`, plus `gcode` **or** `gcode_file` | |
 | `plate.remove-gcode` | `plate`, plus `layers` and/or `z`, **or** `"all": true` | |
-| `object.add` | `plate`, `stl` | `name`, `filament`, `count`, `translate`, `rotate`, `scale` |
+| `object.add` | `plate`, `stl` | `name`, `filament`, `count`, `translate`, `rotate`, `scale`, `taper` |
 | `object.add-text` | `plate`, `text`, `thickness`, one of `font` / `font_file`, one of `size` / `cap_height` / `fit` | `at`, `rotate`, `mirror`, `align`, `valign`, `char_gap`, `line_gap`, `bold`, `italic`, `name`, `filament` |
 | `object.remove` | `name` | |
 | `object.set-filament` | `name`, `filament` | `part` |
+| `object.set-taper` | `name`, `taper` | |
+| `object.remove-taper` | `name` | |
 | `object.auto-orient` | `name` | |
 | `object.split-to-parts` | `name` | |
 | `object.merge-parts` | `name`, `parts`, `into` | `filament` |
@@ -1070,6 +1182,8 @@ A UTF-8 JSON file:
 - `scale`: a number (uniform), or an object with any of `x`, `y`, `z`. A
   missing axis is 1.
 - An empty `translate`, `rotate` or `scale` object counts as absent.
+- `taper`: an object with `from` and any of `to`, `step`, `min`, all numbers,
+  as the `--taper-*` options: `{"from": 20, "to": 27}`.
 - In `object.add-text`:
   - `size`, `cap_height`, `thickness`, `rotate`, `char_gap` and `line_gap`:
     numbers. Here `rotate` is one number, the turn in degrees.
@@ -1123,6 +1237,18 @@ that added the pause, and nothing is written:
   G-code that a later `plate.remove-gcode` took out.
 - Pauses already in the input project are never re-checked.
 - When several fail, the earliest add step is reported.
+
+**Slope re-check:** at the same point, every slope that a step of this run set,
+and that is still there, is compared with the final project. If the object's
+height, its layer height, the first layer height or the printer's minimum
+changed since, the run fails with exit 7, reported as a failure of the step that
+set the slope, and nothing is written. Put slopes after the steps that change
+these. Layer heights that were already in the input project only give a note.
+
+**Slopes in the result:** `data.tapers` lists every slope of the run that is
+still there, as `object set-taper` does, plus `"manifest_step"`, the 1-based step
+that set it. Text mode prints `step 2: taper: ...` for each. Both also on
+`--dry-run`.
 
 **File paths:** a relative `stl`, `font_file`, `gcode_file` or `file` path is resolved against
 the **manifest's folder**, not the current directory. An absolute path with forward slashes

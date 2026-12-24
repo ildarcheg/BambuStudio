@@ -244,7 +244,7 @@ SetTaper make_taper(const Slic3r::ModelObject& object, const Slic3r::DynamicPrin
     out.facts.applies       = true;
     out.report.name         = object.name;
     out.report.from         = plan.start;
-    out.report.to           = plan.end;
+    out.report.to           = std::min(plan.end, printed.top);   // the last thinner layer may not be printed
     out.report.layer_height = g.layer_height;
     out.report.end_height   = printed.last_height;
     out.report.step         = plan.step;

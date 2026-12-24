@@ -78,7 +78,8 @@ std::optional<std::string> layer_heights_conflict(const LayerHeightFacts& before
 struct TaperReport {
     std::string name;
     double      from = 0., to = 0.;      // layer tops where thinning starts and ends
-    double      layer_height = 0., end_height = 0., step = 0., top = 0.;
+    double      layer_height = 0., step = 0.;
+    double      end_height = 0., top = 0.;   // the last printed layer
     int         layers = 0;
 };
 

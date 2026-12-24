@@ -55,6 +55,11 @@ auto memory.
   `docs/superpowers/plans/2026-12-16-plate-custom-gcode-at-layer.md`,
   steps 9 and 10.
 
+- **`bambu-cli 0.7.0` layer height taper (2026-12-24): not signed off.**
+  `manual-test.md` Step 29 checks A to C (the Variable Layer Height panel shows
+  the slope, edits it, keeps it on save) have not been run, and nothing was
+  printed. Slicing without the window was checked. Not built on macOS yet.
+
 - **`bambu-cli 0.5.0` plate pictures and Designer: signed off 2026-12-18.**
   Both checks of `manual-test.md` Step 27 passed in Bambu Studio on the Mac,
   with files built on Windows. Built and tested on macOS with 0.5.1 on

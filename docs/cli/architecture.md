@@ -86,6 +86,15 @@ Round-0 audit (every file, every feature, every integration point) is
   (1.00001) along the mirrored axis, because Bambu Studio finds the axis of an
   exact mirror by rounding noise and then damages the text
   (`docs/superpowers/specs/2026-12-23-add-text-object-design.md`).
+- **Layer height taper** (0.7.0). `layer_taper` works out the layers
+  (`plan_taper`, no project needed), checks them on an object with libslic3r's
+  own functions (`make_taper`) and says when stored heights stopped fitting
+  (`layer_heights_conflict`). A tilted object has two heights: the slicer's
+  (`bounding_box().max.z()`, the turned box) and the real top (`get_max_z()`).
+  The last stored pair must be at the first, or the slicer drops the whole list;
+  everything the user sees uses the second. `run_mutation` and `run_apply`
+  compare each object's facts before and after
+  (`docs/superpowers/specs/2026-12-24-layer-height-taper-design.md`).
 
 ## File layout
 

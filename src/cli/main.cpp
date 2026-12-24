@@ -83,7 +83,7 @@ int main(int argc, char** argv) {
     Slic3r::set_temporary_dir(tmp);
 
     CLI::App app{"bambu-cli -- compose .3mf project files for Bambu Studio"};
-    app.set_version_flag("--version", "bambu-cli 0.6.1");
+    app.set_version_flag("--version", "bambu-cli 0.7.0");
 
     bambu_cli::OutputMode mode = bambu_cli::OutputMode::Text;
 

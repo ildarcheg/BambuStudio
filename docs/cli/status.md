@@ -2544,3 +2544,37 @@ assertions, all green**, as the Mac entry predicted.
   files, prints `bambu-cli 0.6.1`, the same binary as the tested one. Smoke of
   the installed copy: `object add`, `add-text` by name and by file, `object
   list`, `plate lock`; `plate arrange` then exits 7.
+
+### Layer height taper, `bambu-cli 0.7.0` (2026-12-24)
+
+At the user's request, on branch `feat/layer-height-taper`: the upper part of an
+object printed with layers that get slightly thinner one after another. Not
+merged, pushed or installed. Design and plan:
+`docs/superpowers/specs/2026-12-24-layer-height-taper-design.md`,
+`docs/superpowers/plans/2026-12-24-layer-height-taper.md`.
+
+- **New:** `object add --taper-from` (with `--taper-to`, `--taper-step`,
+  `--taper-min`), `object set-taper`, `object remove-taper`; the manifest's
+  `taper` in `object.add` and the ops `object.set-taper` and
+  `object.remove-taper`, re-checked after the last step; layer heights in
+  `object list`.
+- **Notes:** any command that makes an object's variable layer heights stop
+  fitting says so (`note:` / `data.notes`), because Bambu Studio drops them
+  silently.
+- **Fixed:** `plate drop-to-bed` and both `auto-orient` commands counted
+  modifiers and support blockers, so a part with one below it was lifted off the
+  bed. They also left the object's cached bounding box as it was.
+- **Tests (Windows):** no `LNK4088`; **748 cases / 16065 assertions, all
+  green** (721 / 9123 before).
+- **Sliced with Bambu Studio 02.09.02.65,** no window, no warnings:
+
+  | File | Reported | In the G-code |
+  |---|---|---|
+  | 30 mm box, `--taper-from 20` | 172 layers, top 30 | the same, 0.2 up to 20 mm, last 0.08 |
+  | the same, `--taper-to 24 --taper-step 0.002` | 162, top 30.054 | the same, last 0.154 |
+  | the same with `precise_z_height` | 162, top 30 | the same, last 0.143 |
+  | cone tilted 30 degrees | 179, top 30.98 | 173, top 30.48: the tip is too small to print |
+  | the box beside a 12 mm box without a slope | 172 | the same |
+
+- **Not done:** the checks in Bambu Studio's window (`manual-test.md` Step 29),
+  a real print, a build on macOS.
