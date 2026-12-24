@@ -150,10 +150,12 @@ or point anything at the raw build output.
   is a plain `--prefix` target of the command above and was (re)created
   on 2026-08-24 — it did not survive the Windows reinstall. Re-run the
   install after any rebuild that the consumer should pick up; there is
-  no automatic sync. **Since 2026-12-24 it holds `bambu-cli 0.6.1`**
-  (editable texts, plate lock, no abort at exit), the `v02.09.02.62` build
-  from `build_v20902`; `add-text` was signed off the same day.
-  Earlier versions are kept for rollback: 0.6.0 in
+  no automatic sync. **Since 2026-12-24 it holds `bambu-cli 0.7.0`**
+  (layer height taper, editable texts, plate lock), the `v02.09.02.62` build
+  from `build_v20902`; `add-text` was signed off the same day, the taper is
+  not yet (`docs/cli/open-items.md`).
+  Earlier versions are kept for rollback: 0.6.1 in
+  `C:\Users\ildar\Documents\bambu-cli-bin.0.6.1`, 0.6.0 in
   `C:\Users\ildar\Documents\bambu-cli-bin.0.6.0`, 0.5.1 in
   `C:\Users\ildar\Documents\bambu-cli-bin.0.5.1`, 0.5.0 in
   `C:\Users\ildar\Documents\bambu-cli-bin.0.5.0`, 0.4.0 in

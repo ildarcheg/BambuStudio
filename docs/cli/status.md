@@ -2587,3 +2587,21 @@ merged, pushed or installed. Design and plan:
 
 - **Not done:** the checks in Bambu Studio's window (`manual-test.md` Step 29),
   a real print, a build on macOS.
+
+### `bambu-cli 0.7.0` merged, pushed and installed on Windows (2026-12-24)
+
+At the user's request. `master` fast-forwarded from `47f99041d` to `6a56a7773`
+(branch `feat/layer-height-taper`) and pushed to `origin` as a normal, not
+forced, push. Rebuilt on `master`: exit 0, no `LNK4088`; **749 cases / 16097
+assertions, all green**.
+
+- `bambu-cli-bin` (0.6.1) copied to
+  `C:\Users\ildar\Documents\bambu-cli-bin.0.6.1`, then the component install: 13
+  files, prints `bambu-cli 0.7.0`, the same binary as the tested one. The first
+  try failed with "Permission denied", because the old program had been started
+  a moment before; nothing had changed, and the second try worked.
+- Smoke of the installed copy: `object add --taper-from`, `add-text`, `object
+  list`, `set-taper`, the note after a first layer change, `remove-taper`, `plate
+  lock`; `plate arrange` then exits 7.
+- Still open: `manual-test.md` Step 29 checks A to C in Bambu Studio's window, a
+  real print, and the build and install on macOS, which has 0.6.1.
