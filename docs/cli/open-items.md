@@ -95,15 +95,17 @@ Signed off on Windows on 2026-12-24 (manual test step 28). Left:
   buttons).
 - `--font` by name on macOS needs a CoreText lookup. Until then it exits 4 and
   points to `--font-file`, which works there (checked 2026-12-24).
-- **60 of macOS's 370 own font files are refused as "not usable"** (all tried
-  with `--font-file` on 2026-12-24; lists in `status.md`). 54 of them, among
-  them Helvetica, Helvetica Neue, Times, Courier, Menlo, Monaco, Geneva,
-  Futura, Gill Sans and Marker Felt, only because their names are stored for
-  the Macintosh platform and `read_face_names` reads Windows-platform names.
-  All 54 have an English Mac Roman family name and a Unicode character map, so
-  reading that name as a fallback should let them in. Before doing so, check
-  which name Bambu Studio on macOS stores for such a font. The other six can't
-  be used by libslic3r either.
+- **Fonts with Macintosh names only** (Helvetica, Menlo, Futura ...) work with
+  `--font-file` since the branch `feat/mac-font-names` (2026-12-24). Windows has
+  not built it yet. Six of macOS's 370 own font files stay "not usable", because
+  libslic3r can't use them: Webdings, three Wingdings, `SFIndia.ttc`,
+  `NISC18030.ttf`.
+- **18 of macOS's own font files get a face name that macOS doesn't list**, for
+  example `Avenir.ttc`: we store "Avenir Book", its Windows name; macOS lists
+  "Avenir". The others are the Hiragino files, Mukta Mahee, SignPainter,
+  InaiMathi and the system font. By its source (`select_facename`), Bambu
+  Studio on macOS then doesn't find the font and uses another one at the first
+  edit; not tried. Found 2026-12-24 by comparing with CoreText.
 - Not checked in Bambu Studio on macOS: that a text made here with one of
   macOS's own fonts keeps its font when it is edited there.
 

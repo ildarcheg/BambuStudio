@@ -2480,3 +2480,30 @@ Closes "The Mac has not built 0.6.0 yet" above. No code change was needed.
   - 157 have no Latin letters ("can't draw the character ..."), mostly Noto
     fonts for other scripts; they pass the font checks.
 - Nothing was opened in Bambu Studio on the Mac.
+
+## 2026-12-24: fonts with Macintosh names only (branch `feat/mac-font-names`)
+
+`--font-file` refused 54 of macOS's own font files as "not usable" (entry
+above), because `read_face_names` read Windows-platform names only. At the
+user's request it now falls back to the Macintosh name. Not merged, pushed or
+deployed; the version still says 0.6.0.
+
+- **Which name:** platform 1, Roman, English, IDs 1 and 2, and only if the font
+  has no Windows family name. For 53 of the 54 that is exactly the family name
+  CoreText gives, which is what Bambu Studio lists on macOS. The other one,
+  Hoefler Text Ornaments, has no Latin letters.
+- A name that isn't plain ASCII or lies outside the file doesn't count. None of
+  the 54 has such a name. Bold and italic are refused as before.
+- **Tests:** six new cases (one of them macOS only, with Helvetica, Menlo and
+  Monaco). Four failed before the change. The other two protect what already
+  worked; each fails when the code is broken on purpose (Macintosh name
+  preferred, non-ASCII accepted, no bounds check).
+- **Verification (macOS):** no warnings in `src/cli` or `tests/cli`; **718
+  cases / 9020 assertions, all green** (712 / 8980 plus 6 / 40). Windows should
+  get 721 / 9123.
+- **All 370 system fonts again,** text "John": 139 work (102 before), 6 are "not
+  usable" (60), 52 are bold or italic (51), 173 lack the letters (157). Of the
+  54, 37 work now, 16 have no Latin letters (Apple Braille, Symbol, Zapf
+  Dingbats, Hebrew and Tibetan fonts, and others) and Bradley Hand is bold. For
+  all 37 the stored name is the one macOS lists, and macOS finds the same file
+  by it. The results of all other fonts are unchanged.
