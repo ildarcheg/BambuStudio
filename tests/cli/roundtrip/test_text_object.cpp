@@ -49,7 +49,14 @@ void check_same_text(const Slic3r::ModelObject* got, const Slic3r::ModelObject* 
     // A re-centred mesh would jump at the first edit.
     CHECK((a->mesh().bounding_box().min - b->mesh().bounding_box().min).norm() < 1e-4);
     CHECK(a->get_matrix().isApprox(b->get_matrix(), 1e-9));
-    CHECK(got->instances.front()->get_matrix().isApprox(want->instances.front()->get_matrix(), 1e-6));
+    const auto m = got->instances.front()->get_matrix(), n = want->instances.front()->get_matrix();
+    CHECK((m.matrix() - n.matrix()).cwiseAbs().maxCoeff() < 1e-6);
+    // The mirror as Bambu Studio will read it from this file. If the saved
+    // matrix were an exact mirror, the axis or the scale would come out wrong.
+    CHECK(m.linear().col(0).norm() - 1. == Approx(TEXT_MIRROR_SCALE - 1.).epsilon(0.01));
+    const Slic3r::Geometry::Transformation read(m);
+    CHECK(read.get_mirror().isApprox(Slic3r::Vec3d(-1., 1., 1.), 1e-9));
+    CHECK(read.get_scaling_factor().isApprox(Slic3r::Vec3d(TEXT_MIRROR_SCALE, 1., 1.), 1e-7));
 }
 
 } // namespace

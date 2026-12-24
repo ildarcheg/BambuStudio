@@ -11,7 +11,10 @@
 
 #include "libslic3r/Model.hpp"
 
+#include <boost/nowide/fstream.hpp>
+
 #include <functional>
+#include <iterator>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -71,7 +74,12 @@ TEST_CASE("add_text_object: one object with one editable part, placed by its anc
     CHECK(part->mesh().bounding_box().min.z() == Approx(-0.015).margin(1e-5));
     CHECK(Slic3r::TriangleMesh(part->mesh()).volume() > 0.f);
     const auto want = text_instance_transformation(Vec3d(128., 128., 0.015), 45., true);
-    CHECK(object->instances.front()->get_matrix().isApprox(want.get_matrix(), 1e-6));
+    const auto got = object->instances.front()->get_matrix();
+    CHECK((got.matrix() - want.get_matrix().matrix()).cwiseAbs().maxCoeff() < 1e-6);
+    // Not an exact mirror, or Bambu Studio damages the text at the first edit
+    // (test_text_edit_replay.cpp).
+    CHECK(got.linear().col(0).norm() - 1. == Approx(TEXT_MIRROR_SCALE - 1.).epsilon(0.01));
+    CHECK(got.linear().determinant() < 0.);
     CHECK(object->instance_bounding_box(0).min.z() == Approx(0.).margin(1e-6));
 
     CHECK(added.name == "Name");
@@ -85,7 +93,6 @@ TEST_CASE("add_text_object: one object with one editable part, placed by its anc
     CHECK(added.bbox.min.z() == Approx(0.).margin(1e-6));
     CHECK(added.bbox.max.z() == Approx(0.8).margin(1e-5));
     CHECK(added.bbox.min.x() == Approx(object->instance_bounding_box(0).min.x()).margin(1e-6));
-    CHECK(added.notes.empty());
 
     const auto listed = list_objects(state, PLATE);
     REQUIRE(listed.size() == before + 1);
@@ -162,12 +169,72 @@ TEST_CASE("add_text_object: line ends from Windows are one line break", "[unit][
     CHECK(add_text_object(state, p).text == "John &\nMary");
 }
 
-TEST_CASE("add_text_object: bold carries a note, regular doesn't", "[unit][add_text]") {
+// Both make a file that looks right and changes at the first edit.
+TEST_CASE("add_text_object: a note for bold", "[unit][add_text]") {
+    ProjectState state;
+    load_project_into(state);
+    AddTextParams p       = name_params();
+    const size_t  regular = add_text_object(state, p).notes.size();
+    p.style.bold = true;
+    const AddedText bold = add_text_object(state, p);
+    REQUIRE(bold.notes.size() == regular + 1);
+    CHECK_THAT(bold.notes.back(), Catch::Matchers::Contains("bold"));
+}
+
+TEST_CASE("add_text_object: a note for a font this computer lacks", "[unit][add_text]") {
+    // A real font under a family name nobody has installed.
+    boost::nowide::ifstream in(std::string(BAMBU_CLI_FONT_DIR) + "/NotoSansThai-Regular.ttf", std::ios::binary);
+    std::string data{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+    const auto  utf16 = [](const std::string& s) {
+        std::string out;
+        for (char c : s) { out += '\0'; out += c; }
+        return out;
+    };
+    const std::string old_name = utf16("Noto Sans Thai"), new_name = utf16("Qzxv Sans Thai");
+    size_t            renamed  = 0;
+    for (size_t pos = 0; (pos = data.find(old_name, pos)) != std::string::npos; ++renamed)
+        data.replace(pos, old_name.size(), new_name);
+    REQUIRE(renamed > 0);
+    const std::string path = bambu_cli_test::fresh_temp_path("_unknown.ttf");
+    boost::nowide::ofstream(path, std::ios::binary) << data;
+
     ProjectState state;
     load_project_into(state);
     AddTextParams p = name_params();
-    p.style.bold    = true;
-    CHECK(add_text_object(state, p).notes.size() == 1);
+    p.font_file     = path;
+    p.text          = "\xE0\xB8\x81";
+    const AddedText added = add_text_object(state, p);
+    REQUIRE(added.face == "Qzxv Sans Thai");
+#ifdef _WIN32
+    CHECK(added.font_installed == false);
+    REQUIRE(added.notes.size() == 1);
+    CHECK_THAT(added.notes.front(), Catch::Matchers::Contains("Qzxv Sans Thai"));
+#else
+    CHECK_FALSE(added.font_installed.has_value());
+    CHECK(added.notes.empty());
+#endif
+}
+
+TEST_CASE("add_text_object: an empty name falls back to Text", "[unit][add_text]") {
+    ProjectState state;
+    load_project_into(state);
+    AddTextParams p = name_params();
+    p.name          = "";
+    CHECK(add_text_object(state, p).name == "Text");
+    CHECK(state.model.objects.back()->name == "Text");
+}
+
+TEST_CASE("add_text_object: a font without a capital H", "[unit][add_text]") {
+    ProjectState state;
+    load_project_into(state);
+    AddTextParams p = name_params();
+    p.font_file     = std::string(BAMBU_CLI_FONT_DIR) + "/NotoSansThai-Regular.ttf";
+    p.text          = "\xE0\xB8\x81";
+    CHECK_FALSE(add_text_object(state, p).cap_height_mm.has_value());
+    p.size_by       = AddTextParams::SizeBy::CapHeight;
+    p.cap_height_mm = 9.;
+    REQUIRE_THROWS_AS(add_text_object(state, p), BadConfigError);
+    REQUIRE_THROWS_WITH(add_text_object(state, p), Catch::Matchers::Contains("U+0048"));
 }
 
 TEST_CASE("add_text_object: a refusal leaves the project as it was", "[unit][add_text]") {

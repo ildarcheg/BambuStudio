@@ -54,19 +54,11 @@ constexpr uint32_t tag(char a, char b, char c, char d) {
            (uint32_t(static_cast<unsigned char>(c)) << 8) | static_cast<unsigned char>(d);
 }
 
-// Table directory of the first font, every table checked against the file.
-std::optional<std::map<uint32_t, Table>> read_tables(const std::vector<unsigned char>& data) {
+// Table directory of the font at <start>, every table checked against the file.
+std::optional<std::map<uint32_t, Table>> read_tables(const std::vector<unsigned char>& data, size_t start) {
     const Reader r(data);
-    size_t start = 0;
-    auto version = r.u32(0);
+    const auto   version = r.u32(start);
     if (!version) return std::nullopt;
-    if (*version == tag('t', 't', 'c', 'f')) {
-        const auto first = r.u32(12);
-        if (!first) return std::nullopt;
-        start   = *first;
-        version = r.u32(start);
-        if (!version) return std::nullopt;
-    }
     if (*version != 0x00010000 && *version != tag('t', 'r', 'u', 'e') && *version != tag('O', 'T', 'T', 'O'))
         return std::nullopt;
     const auto count = r.u16(start + 4);
@@ -87,6 +79,25 @@ std::optional<std::map<uint32_t, Table>> read_tables(const std::vector<unsigned 
     const bool truetype = tables.count(tag('g', 'l', 'y', 'f')) != 0 && tables.count(tag('l', 'o', 'c', 'a')) != 0;
     if (!truetype && tables.count(tag('C', 'F', 'F', ' ')) == 0) return std::nullopt;
     return tables;
+}
+
+// The first font's tables. In a collection every font is checked, because
+// Emboss::create_font_file reads them all.
+std::optional<std::map<uint32_t, Table>> read_first_font(const std::vector<unsigned char>& data) {
+    const Reader r(data);
+    const auto   head = r.u32(0);
+    if (!head) return std::nullopt;
+    if (*head != tag('t', 't', 'c', 'f')) return read_tables(data, 0);
+    const auto count = r.u32(8);
+    if (!count || *count == 0) return std::nullopt;
+    std::optional<std::map<uint32_t, Table>> first;
+    for (uint32_t i = 0; i < *count; ++i) {
+        const auto start  = r.u32(size_t(12) + size_t(4) * i);   // fails at the end of the file
+        auto       tables = start ? read_tables(data, *start) : std::nullopt;
+        if (!tables) return std::nullopt;
+        if (i == 0) first = std::move(tables);
+    }
+    return first;
 }
 
 // UTF-16BE -> UTF-8.
@@ -168,7 +179,7 @@ std::optional<bool> is_face_installed(const std::string& face) {
 } // namespace
 
 std::optional<FaceNames> read_face_names(const std::vector<unsigned char>& data) {
-    const auto tables = read_tables(data);
+    const auto tables = read_first_font(data);
     if (!tables) return std::nullopt;
 
     const Reader r(data);

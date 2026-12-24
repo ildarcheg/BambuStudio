@@ -794,6 +794,12 @@ place, in the same size, turned and mirrored the same way.
   may reset bold when the text is opened, depending on the font its tool used
   last, and the letters then turn thin at the next edit. So `--bold` adds a
   note to the output.
+- A font file whose font isn't installed on this computer adds a note too:
+  Bambu Studio here would draw another font at the first edit.
+- How far this is checked: for one centred line in regular style, the letters
+  are identical to those of a file Bambu Studio 2.9.2.65 saved. Several lines,
+  the other alignments, gaps, bold and italic follow its source code and are
+  not compared with its files yet (`open-items.md`).
 
 **Size**, exactly one of:
 - `--size`: Bambu Studio's font size, 1 to 1000. Its size box shows whole
@@ -831,7 +837,11 @@ of the letters above the bed.
 
 - `width` and `height` are along and across the text; `anchor` and `bbox` are
   mm on the plate, after mirror and turn.
-- `font_installed` is `null` where the CLI can't tell (macOS).
+- `font_installed` is `null` where the CLI can't tell (macOS), and `cap_height`
+  where the font has no capital H.
+- `project apply` reports the notes of its steps as `notes` in JSON `data`
+  and as `note: step N (op '...'): ...` lines in text; without any, neither
+  appears.
 - `--dry-run` reports the same and writes nothing. Use it to measure.
 
 **Other commands.** Settings, filament and the rest work as for any object, by

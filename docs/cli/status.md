@@ -2306,8 +2306,17 @@ turned such a file without a fault.
 7); they used to ignore the lock. `split-to-parts` and `merge-parts` refuse a
 text. `plate list` JSON has a new `locked` array.
 
-**Verification (Windows, `build_v20902`):** no `LNK4088`; **706 cases / 8927
-assertions, all green** (54 new cases). A staged install (13 files) made an
+**Review.** A fresh review of the branch recomputed 162 layouts from the font
+files (at most 0.000004 mm off) and led to these fixes, each with a test that
+failed first: a cut-off `.ttc` crashed the CLI, because libslic3r reads every
+font of a collection (now exit 4); two tests could not notice the mirror
+scale being lost; `project apply` now passes on the notes of its steps; a font
+not installed here gives a note; `--name ""` falls back to `Text`; a font
+without a capital H is refused for `--cap-height`. It also found an abort at
+exit that 0.5.1 has too (`open-items.md`, "Known gaps").
+
+**Verification (Windows, `build_v20902`):** no `LNK4088`; **711 cases / 9004
+assertions, all green** (59 new cases). A staged install (13 files) made an
 envelope with an oval and a two-line name (`--fit 60x30`, mirrored, 45°, own
 wall and brim settings, plate locked), and Bambu Studio 2.9.2.65 sliced it from
 the command line: exit 0, no warnings, the letters in all four layers.

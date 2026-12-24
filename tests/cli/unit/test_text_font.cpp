@@ -11,6 +11,7 @@
 #include <boost/filesystem.hpp>
 #include <boost/nowide/fstream.hpp>
 
+#include <cstdint>
 #include <iterator>
 #include <string>
 #include <vector>
@@ -102,6 +103,51 @@ TEST_CASE("load_font_file: refuses files that are not a complete font", "[unit][
     const std::string words = "This is not a font, only some words that are long enough to look at.";
     const std::string text = write_bytes("_words.ttf", {words.begin(), words.end()}, words.size());
     REQUIRE_THROWS_AS(load_font_file(text), BadConfigError);
+}
+
+namespace {
+
+void put_u32(std::vector<unsigned char>& d, size_t pos, uint32_t v) {
+    for (int i = 0; i < 4; ++i) d[pos + i] = static_cast<unsigned char>(v >> (24 - 8 * i));
+}
+uint32_t get_u32(const std::vector<unsigned char>& d, size_t pos) {
+    return (uint32_t(d[pos]) << 24) | (uint32_t(d[pos + 1]) << 16) | (uint32_t(d[pos + 2]) << 8) | d[pos + 3];
+}
+
+// A font collection holding <font> twice. Its second font starts at 20 + size.
+std::vector<unsigned char> make_collection(const std::vector<unsigned char>& font) {
+    std::vector<unsigned char> out(20, 0);
+    out[0] = out[1] = 't'; out[2] = 'c'; out[3] = 'f';
+    put_u32(out, 4, 0x00010000);
+    put_u32(out, 8, 2);
+    for (int copy = 0; copy < 2; ++copy) {
+        const size_t start = out.size();
+        put_u32(out, 12 + 4 * copy, static_cast<uint32_t>(start));
+        out.insert(out.end(), font.begin(), font.end());
+        const size_t tables = (size_t(font[4]) << 8) | font[5];
+        for (size_t t = 0; t < tables; ++t) {   // table offsets count from the start of the file
+            const size_t field = start + 12 + 16 * t + 8;
+            put_u32(out, field, get_u32(out, field) + static_cast<uint32_t>(start));
+        }
+    }
+    return out;
+}
+
+} // namespace
+
+// libslic3r opens every font of a collection, not only the one that is drawn.
+TEST_CASE("load_font_file: checks every font of a collection", "[unit][text_font]") {
+    const auto font = read_bytes(font_path("NotoSansThai-Regular.ttf"));
+    const auto both = make_collection(font);
+    CHECK(load_font_file(write_bytes("_two.ttc", both, both.size())).face == "Noto Sans Thai");
+    for (size_t size : {size_t(10), size_t(18), size_t(20), 20 + font.size(), 20 + font.size() + 8,
+                        both.size() - 1000}) {
+        INFO("first " << size << " bytes of " << both.size());
+        REQUIRE_THROWS_AS(load_font_file(write_bytes("_cut.ttc", both, size)), BadConfigError);
+    }
+    auto many = both;
+    put_u32(many, 8, 0xFFFFFFFF);   // claims far more fonts than it has
+    REQUIRE_THROWS_AS(load_font_file(write_bytes("_many.ttc", many, many.size())), BadConfigError);
 }
 
 TEST_CASE("check_glyphs: accepts what the font can draw", "[unit][text_font]") {

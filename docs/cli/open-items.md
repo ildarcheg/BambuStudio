@@ -82,14 +82,32 @@ stale here.
   are not compared with it yet. The user makes `text-one-line.3mf`,
   `text-two-lines.3mf` and `text-styled.3mf`; blank the `DesignerUserId`, put
   them into that folder, and the `[text_layout]` test checks them without a
-  code change. Don't deploy 0.6.0 for those options before that.
+  code change. Don't deploy 0.6.0 for those options before that. Save
+  `text-styled.3mf` in the session that made the text, without opening the text
+  again: a reopened text gets a few font units more between its letters, which
+  can exceed the test's 0.02 mm. (The review recomputed 162 layouts of 1 to 3
+  lines with every alignment and gaps from the font files: at most 0.000004 mm
+  off. Bold was only read.)
 - **Manual test step 28** (all four checks). The spike file passed checks A and
   B by hand on 2026-12-23, but it came from the spike, not from this command.
 - `--font` by name on macOS needs a CoreText lookup; `--font-file` works there.
-- Not built or run on the Mac yet.
+- Not built or run on the Mac yet. A font whose name table has no
+  Windows-platform names is refused as "not usable"; try some of macOS's own
+  fonts with `--font-file`.
 
 ## Known gaps
 
+- **The CLI sometimes aborts at exit after it has succeeded** (found
+  2026-12-23, older than 0.6.0). The file is saved and the success line
+  printed, then the process ends with `0xC0000409` (abort in `ucrtbase.dll`),
+  so a script sees a failure. In a stress test: 2 of 800 `add-text` runs one at
+  a time, 1 to 6 of 3000 for `object add`, `plate arrange`, `plate auto-orient`
+  and `add-text` eight at a time, 0 of 3000 for `object list`; with the installed
+  0.5.1, 2 of 2204 `object add` runs six at a time. The Windows event
+  log has the same fault for the installed CLI on 2026-12-12 and 2026-12-14.
+  Likely, not proven: TBB worker threads during process teardown. Until it is
+  fixed, a script can treat this exit code as success if the output file is new
+  and `inspect` accepts it.
 - 2.08 mixed (virtual) filaments, `PlateData::mixed_filaments_info` and
   `ams_list`, are neither read nor written by the CLI. They survive a
   load/store round trip untouched. Teaching the CLI about them is a

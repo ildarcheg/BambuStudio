@@ -2321,9 +2321,10 @@ AddedText add_text_object(ProjectState& state, const AddTextParams& params) {
     const LoadedFont font = params.font_file.empty() ? load_installed_font(params.font)
                                                      : load_font_file(params.font_file);
     check_glyphs(font.file, text, font.face);
-    if (params.size_by == AddTextParams::SizeBy::CapHeight)
+    if (params.size_by == AddTextParams::SizeBy::CapHeight) {
+        check_glyphs(font.file, "H", font.face);   // what the size is measured on
         style.size_mm = size_for_cap_height(font.file, font.face, style, params.cap_height_mm);
-    else if (params.size_by == AddTextParams::SizeBy::Box)
+    } else if (params.size_by == AddTextParams::SizeBy::Box)
         style.size_mm = size_for_box(font.file, font.face, text, style, params.box_w_mm, params.box_h_mm);
     // Below this the tool would clamp the gap, or stack the lines upside down.
     if (style.line_gap_mm < -0.9 * text_line_height_mm(font.file, style.size_mm))
@@ -2360,27 +2361,30 @@ AddedText add_text_object(ProjectState& state, const AddTextParams& params) {
         throw PlacementFailure(os.str());
     }
 
-    out.name           = params.name;
+    out.name           = params.name.empty() ? "Text" : params.name;   // the tool's own name
     out.plate          = params.plate;
     out.text           = text;
     out.face           = font.face;
     out.font_installed = font.installed;
     out.size_mm        = style.size_mm;
-    out.cap_height_mm  = cap_height_mm(font.file, font.face, style);
+    if (const double cap = cap_height_mm(font.file, font.face, style); cap > 0.) out.cap_height_mm = cap;
     out.width_mm       = letters.size().x();
     out.height_mm      = letters.size().y();
     out.rotate_deg     = params.rotate_deg;
     out.mirror         = params.mirror;
+    if (font.installed == false)
+        out.notes.push_back("the font '" + font.face + "' is not installed on this computer; Bambu Studio here would "
+                            "draw another one at the first edit");
     if (style.bold)
         out.notes.push_back("Bambu Studio may reset bold when the text is opened for editing, depending on the font "
                             "its Text tool used last; the letters then turn thin at the next edit");
 
     // 4. Nothing below fails.
     Slic3r::ModelObject* object = state.model.add_object();
-    object->name = params.name;
+    object->name = out.name;
     Slic3r::ModelVolume* part = object->add_volume(std::move(mesh), /*modify_to_center_geometry=*/false);
     part->calculate_convex_hull();
-    part->name = params.name;
+    part->name = out.name;
     part->set_text_info(info);
     if (params.filament != -1) object->config.set("extruder", params.filament);
     Slic3r::ModelInstance* instance = object->add_instance();

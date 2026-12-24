@@ -301,7 +301,8 @@ struct AddTextParams {
 struct AddedText {
     std::string           name, plate, text, face;
     std::optional<bool>   font_installed;       // nullopt: can't tell on this system
-    double                size_mm = 0., cap_height_mm = 0.;
+    double                size_mm = 0.;
+    std::optional<double> cap_height_mm;        // nullopt: the font has no capital H
     double                width_mm = 0., height_mm = 0.;   // along / across the reading direction
     Slic3r::Vec2d         anchor = Slic3r::Vec2d::Zero();  // plate-local
     Slic3r::BoundingBoxf3 bbox;                            // plate-local, mirrored and turned

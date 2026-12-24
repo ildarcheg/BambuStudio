@@ -50,6 +50,7 @@ struct ProjectState {
     Slic3r::DynamicPrintConfig    project_config;
     Slic3r::PlateDataPtrs         plate_data;   // raw pointers; owned (released in dtor)
     std::vector<AddedPause>       added_pauses; // project apply only; see AddedPause
+    std::vector<std::string>      notes;        // project apply only: things its steps want the user to know
     // Per plate, what its current pictures show. No entry: a plate added by
     // this process. remove_plate erases a plate's entry before freeing it,
     // so a key never aliases a new plate.

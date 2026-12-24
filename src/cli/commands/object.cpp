@@ -135,7 +135,7 @@ static nlohmann::json added_text_json(const AddedText& t, bool dry_run) {
             {"font", t.face},
             {"font_installed", t.font_installed ? nlohmann::json(*t.font_installed) : nlohmann::json(nullptr)},
             {"size", round4(t.size_mm)},
-            {"cap_height", round4(t.cap_height_mm)},
+            {"cap_height", t.cap_height_mm ? nlohmann::json(round4(*t.cap_height_mm)) : nlohmann::json(nullptr)},
             {"width", round4(t.width_mm)},
             {"height", round4(t.height_mm)},
             {"anchor", nlohmann::json::array({round4(t.anchor.x()), round4(t.anchor.y())})},
@@ -248,9 +248,11 @@ void register_object_subcommands(CLI::App& app, OutputMode* mode_out) {
             const AddedText added = add_text_object(state, to_params(*t));
             std::ostringstream msg;
             if (t->dry_run)
-                msg << "dry-run: " << added.name << ": size " << round4(added.size_mm) << ", capital height "
-                    << round4(added.cap_height_mm) << ", " << round4(added.width_mm) << " x "
-                    << round4(added.height_mm) << " mm";
+            {
+                msg << "dry-run: " << added.name << ": size " << round4(added.size_mm) << ", ";
+                if (added.cap_height_mm) msg << "capital height " << round4(*added.cap_height_mm) << ", ";
+                msg << round4(added.width_mm) << " x " << round4(added.height_mm) << " mm";
+            }
             else
                 msg << "text added: " << added.name << " -> " << out;
             if (mode == OutputMode::Text)

@@ -579,7 +579,8 @@ HandlerRegistry::HandlerRegistry()
     };
 
     m_handlers[ADD_TEXT_OP].fn = [](ProjectState& s, const json& step) {
-        add_text_object(s, parse_add_text(step, g_manifest_dir));
+        const AddedText added = add_text_object(s, parse_add_text(step, g_manifest_dir));
+        s.notes.insert(s.notes.end(), added.notes.begin(), added.notes.end());
     };
 
     m_handlers["object.remove"].fn = [](ProjectState& s, const json& step) {
@@ -825,6 +826,7 @@ static void run_apply(OutputMode mode, const ApplyArgs& a)
     // Stage 5: dispatch each op.
     static const HandlerRegistry registry;
     std::size_t step_index = 0;
+    std::vector<std::string> notes;
     for (const auto& step : manifest["operations"]) {
         ++step_index;
         const std::string op = step["op"].get<std::string>();
@@ -838,6 +840,9 @@ static void run_apply(OutputMode mode, const ApplyArgs& a)
             // re-check's error report.
             for (std::size_t i = tracked; i < state.added_pauses.size(); ++i)
                 state.added_pauses[i].step_index = static_cast<int>(step_index);
+            for (const std::string& note : state.notes)
+                notes.push_back("step " + std::to_string(step_index) + " (op '" + op + "'): " + note);
+            state.notes.clear();
         } catch (const ConfigBatchError& cbe) {
             const auto& d = cbe.dispatched();
             json data;
@@ -907,10 +912,13 @@ static void run_apply(OutputMode mode, const ApplyArgs& a)
     data["steps_applied"] = manifest["operations"].size();
     data["dry_run"] = a.dry_run;
     if (!a.dry_run) data["output"] = out;
+    if (!notes.empty()) data["notes"] = notes;
 
     std::string msg = (a.dry_run ? "dry-run: " : "applied ")
                     + std::to_string(manifest["operations"].size()) + " ops"
                     + (a.dry_run ? std::string{} : (" -> " + out));
+    if (mode == OutputMode::Text)
+        for (const std::string& note : notes) msg += "\nnote: " + note;
     emit_ok(mode, "ok", msg, data);
 }
 

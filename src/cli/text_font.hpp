@@ -24,7 +24,7 @@ struct FaceNames {
 };
 
 // Names of the (first) font in <data>. nullopt if <data> is not a complete
-// TrueType / OpenType font: bad table directory, a table reaching outside the
+// TrueType / OpenType font or collection: bad table directory, a table reaching outside the
 // data, or a table missing that drawing needs. stb_truetype, which draws the
 // glyphs, checks none of this, so call this before giving it any file.
 std::optional<FaceNames> read_face_names(const std::vector<unsigned char>& data);

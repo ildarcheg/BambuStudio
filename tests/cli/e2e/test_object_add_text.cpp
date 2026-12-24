@@ -3,6 +3,7 @@
 
 #include <catch2/catch.hpp>
 #include <boost/filesystem.hpp>
+#include <boost/filesystem/fstream.hpp>
 #include <nlohmann/json.hpp>
 
 #include <string>
@@ -73,7 +74,7 @@ TEST_CASE("object add-text: the envelope case, and what it reports", "[e2e][add_
     CHECK(d["rotate"].get<double>() == Approx(45.));
     CHECK(d["mirror"] == true);
     CHECK(d["dry_run"] == false);
-    CHECK(d["notes"] == json::array());
+    CHECK(d["notes"].size() == (d["font_installed"] == false ? 1 : 0));
 
     const json o = listed_text(file);
     REQUIRE(o.is_object());
@@ -190,4 +191,28 @@ TEST_CASE("object list: shows which objects are texts", "[e2e][add_text][object_
     REQUIRE(reply["data"]["objects"].size() == 2);
     for (const auto& o : reply["data"]["objects"])
         CHECK(o.contains("text") == (o["name"] == "Name"));
+}
+
+// Scripts work through manifests, where the verb's own output is not seen.
+TEST_CASE("project apply: passes on the notes of object.add-text", "[e2e][add_text][project_apply]") {
+    const std::string file     = project();
+    const std::string manifest = fresh_temp_path("_notes.json");
+    const auto        apply    = [&](bool bold, bool as_json) {
+        const json step = {{"op", "object.add-text"}, {"plate", PLATE}, {"text", "John"}, {"font_file", FONT},
+                           {"size", 11}, {"thickness", 0.8}, {"bold", bold}};
+        const json m    = {{"version", 1}, {"operations", {{{"op", "plate.unlock"}, {"plate", PLATE}}, step}}};
+        fs::ofstream(manifest) << m.dump();
+        std::vector<std::string> args{"project", "apply", file, "--manifest", manifest, "--dry-run"};
+        if (as_json) args.insert(args.begin(), "--json");
+        const auto r = spawn_cli(args);
+        INFO(r.stderr_text);
+        REQUIRE(r.exit_code == 0);
+        return r.stdout_text;
+    };
+    const auto notes = [&](bool bold) {
+        const json reply = json::parse(apply(bold, true));
+        return reply["data"].contains("notes") ? reply["data"]["notes"].size() : size_t(0);
+    };
+    CHECK(notes(true) == notes(false) + 1);
+    CHECK_THAT(apply(true, false), Contains("note: step 2 (op 'object.add-text'): ") && Contains("bold"));
 }
