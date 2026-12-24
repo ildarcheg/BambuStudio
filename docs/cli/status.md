@@ -2519,3 +2519,13 @@ forced, push.
 
 Still to do: build and test 0.6.1 on Windows (expect 721 / 9123), and install it
 on both machines, which still have 0.6.0.
+
+### `bambu-cli 0.6.1` installed on macOS (2026-12-24)
+
+At the user's request. Full suite again on the rebuilt binary: **718 / 9020,
+all green**. `~/Documents/bambu-cli-bin` (0.6.0) copied to
+`~/Documents/bambu-cli-bin.0.6.0`, then the component install: exit 0, prints
+`bambu-cli 0.6.1`, same UUID as the tested build, only system libraries. Smoke:
+the 0.6.0 `add-text` command gives the same data as before, `add-text` with
+`Helvetica.ttc` works, `plate lock` exits 0 and `plate arrange` then 7, and
+successful commands leave no folder. Windows still has 0.6.0.
