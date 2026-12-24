@@ -72,10 +72,19 @@ Round-0 audit (every file, every feature, every integration point) is
   The colours of `pick_N.png` are the objects' `identify_id`s, so
   `save_project` stores with `SaveStrategy::UseLoadedId`, which keeps them.
 
+- **Text objects** (0.6.0). `text_font` finds and checks the font,
+  `text_layout` turns text and settings into the Text tool's own mesh and
+  `TextInfo`, and `add_text_object` in `project_ops` places it. The mesh is
+  never centred or mirrored: its origin is the anchor, and turn and mirror are
+  in the instance. A mirrored instance is scaled by `TEXT_MIRROR_SCALE`
+  (1.00001) along the mirrored axis, because Bambu Studio finds the axis of an
+  exact mirror by rounding noise and then damages the text
+  (`docs/superpowers/specs/2026-12-23-add-text-object-design.md`).
+
 ## File layout
 
 - `src/cli/`: entry `main.cpp`; `io`, `project_ops`, `project_tab_ops`,
-  `plate_pictures`, `invariant_guard`, `json_output`,
+  `text_font`, `text_layout`, `plate_pictures`, `invariant_guard`, `json_output`,
   `custom_gcode_text.cpp` (0.4.0: the
   `add-gcode` text rules, declared in `project_ops.hpp`),
   `exception_dispatch` (M12: the exception → exit-code table with the
@@ -88,7 +97,7 @@ Round-0 audit (every file, every feature, every integration point) is
   `HandlerRegistry`); `extern/CLI11/CLI11.hpp` (vendored).
 - `tests/cli/`: `unit/`, `e2e/`, `roundtrip/`; fixtures in
   `tests/cli/fixtures/` (including `test_reference.3mf`,
-  `reference.3mf`, `stls/`) and `tests/cli/fixtures/local/` (including
+  `reference.3mf`, `stls/`, and `text/`, saved by Bambu Studio's Text tool) and `tests/cli/fixtures/local/` (including
   `temp_project_for_bambu_studio.3mf`, `stls/`).
 - `docs/cli/`: see the table in the root `CLAUDE.md`.
 - `docs/superpowers/specs/` and `plans/`: design docs and plans,

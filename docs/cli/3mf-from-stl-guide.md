@@ -28,8 +28,9 @@ sections before it explain what it does and why.
   `--json` output can be broken by a log line, and non-ASCII arguments fail
   on Windows. Pauses (see [Pauses](#pauses-magnets-nuts-inserts)) need
   `0.3.0`; correct plate pictures (see [Plate pictures](#plate-pictures))
-  and `--designer` need `0.5.0`; `--designer-id` needs `0.5.1`. Ask the owner
-  to update it.
+  and `--designer` need `0.5.0`; `--designer-id` needs `0.5.1`; names that
+  stay editable (see [Editable names](#editable-names)) need `0.6.0`. Ask the
+  owner to update it.
 * **Discovering it.** Every subcommand has `--help`. The groups are
   `project`, `plate`, `object`, `config` and `inspect`. Every command,
   option, output shape, exit code and manifest field is listed in
@@ -257,6 +258,44 @@ Other placement notes:
   * Without `filament`, the part uses slot 1.
 * Don't invent print settings. The owner decides them; record each decision
   in the project's notes.
+
+## Editable names
+
+`object add-text` (manifest op `object.add-text`) puts a text on a plate that
+the buyer can click and retype in Bambu Studio. An STL of the letters prints
+too, but nobody can edit it.
+
+The recipe for a name standing free in the open middle of a part:
+
+1. **Measure.** Ask for the size that fits the opening. Nothing is written:
+
+   ```
+   bambu-cli --json object add-text project.3mf --plate Envelope --text "John &\nMary" \
+       --font "Segoe Script" --fit 60x30 --thickness 0.8 --rotate 45 --mirror --dry-run
+   ```
+
+   `data.size` is the font size and `data.bbox` where the letters would be. A
+   box that fits inside an oval is smaller than the oval.
+2. **Add it** in the same `apply` as the part, after every op that moves
+   things, then lock the plate:
+
+   ```
+   {"op": "plate.center", "plate": "Envelope"},
+   {"op": "object.add-text", "plate": "Envelope", "name": "Name", "text": "John &\nMary",
+    "font": "Segoe Script", "size": 11.65, "thickness": 0.8, "rotate": 45, "mirror": true},
+   {"op": "config.set", "object": "Name", "values": {"wall_loops": "2", "brim_type": "no_brim"}},
+   {"op": "plate.lock", "plate": "Envelope"}
+   ```
+
+* **The place** (`at`) is the text's anchor, which stays put when the text is
+  edited. Without `at` it is the middle of the plate.
+* **Mirror** a text whose first layer is the side people see.
+* `plate.center` and `plate.arrange` pull the name out of the part. Lock the
+  plate last; they then refuse it (exit 7), and Bambu Studio's Arrange skips it.
+* **Tell the buyer** which font it is and that editing needs Bambu Studio 2.9
+  or later. Without the font, Bambu Studio draws another one and gives no
+  warning. Prefer a font that both Windows and macOS have.
+* Prefer the regular style: Bambu Studio can lose `bold` at the first edit.
 
 ## Pauses (magnets, nuts, inserts)
 
@@ -505,12 +544,12 @@ Exit codes:
 | 1 | `usage_error` | bad manifest, unknown op or field, non-string value, filament slot out of range |
 | 2 | `file_not_found` | template, manifest or STL missing |
 | 3 | `parse_failure` | manifest is not valid JSON; 3MF unreadable |
-| 4 | `bad_config` | unknown setting key, invalid value, bad or missing cover image |
+| 4 | `bad_config` | unknown setting key, invalid value, bad or missing cover image, a font not installed or lacking a character |
 | 5 | `duplicate_name` | plate name already used; aux picture name clash; a pause (or custom G-code) already on that layer |
 | 6 | `unknown_reference` | plate or object name not found |
 | 7 | `invalid_state` | e.g. removing a plate that still has parts; a pause or custom G-code the plate can't take, or another item already on that layer |
 | 8 | `invariant_violation` | the save would have produced a broken file; nothing written |
-| 9 | `placement_failure` | manual `object.add` off the bed; `plate.arrange` can't fit the parts |
+| 9 | `placement_failure` | manual `object.add` or a text off the bed; `plate.arrange` can't fit the parts |
 
 On failure, raise with the exit code, the command, stdout, stderr and the
 manifest.

@@ -2266,3 +2266,50 @@ same as Windows. The installed 0.5.1 now takes the new `cover_smoke.png`
 with `plate set-thumbnail` (exit 0, `plate_1.png` has its pixels), the
 step that exited 4 in the smoke test above. `bambu-cli-bin` was not
 reinstalled.
+
+## 2026-12-23: editable texts and the plate lock (`bambu-cli 0.6.0`)
+
+`object add-text` and the manifest op `object.add-text` add the kind of text
+Bambu Studio's Text tool makes, mirrored and turned if asked, so that a buyer
+can retype it. `plate lock` / `plate unlock` keep it in place. Design:
+`docs/superpowers/specs/2026-12-23-add-text-object-design.md`; plan:
+`docs/superpowers/plans/2026-12-23-add-text-object.md`. Built on the branch
+`feat/object-add-text`; not merged, pushed or deployed.
+
+**The mirror trap.** Bambu Studio splits an object's matrix with an SVD
+(`Geometry::Transformation`, Eigen's `computeRotationScaling`). An exact mirror
+has three equal singular values, so rounding decides which axis counts as
+mirrored. With matrices as the 3MF stores them, opening or retyping a mirrored
+text went wrong at 1810 of 3601 angles, and turning it or undo at 1772. The
+user confirmed it in Bambu Studio 2.9.2.65: an exact mirror at 40° changed size
+and orientation as soon as the text was opened. Scaling the mirrored axis by
+1.00001 fixes it at every angle; the user retyped, saved, reopened, dragged and
+turned such a file without a fault.
+
+**Same letters as the program.** For the file the user retyped and saved
+(`tests/cli/fixtures/text/mirrored_45.3mf`, "Jo & Al", Segoe Script 11) all
+1316 points are the same, distance 0.000000 mm.
+
+**Other facts found on the way:**
+- Bambu Studio gives no warning when a text's font is missing (tried by the
+  user), and by its source replaces it at the first edit.
+- By the source, editing needs 2.9.1.70 or later: 2.8.4 drops the mirror when
+  the text is turned, and up to 2.8.3 a retyped line is centred on its middle
+  letter.
+- The Text tool may reset bold when it opens a text, depending on the font it
+  used last. Hence the note `--bold` prints.
+- GDI replaces a missing font silently ("No Such Font" gave Arial), so the CLI
+  compares the face it gets with the one asked for.
+
+**Behaviour changes for existing projects:** `plate arrange`, `plate center`,
+`plate auto-orient` and `object auto-orient` now refuse a locked plate (exit
+7); they used to ignore the lock. `split-to-parts` and `merge-parts` refuse a
+text. `plate list` JSON has a new `locked` array.
+
+**Verification (Windows, `build_v20902`):** no `LNK4088`; **706 cases / 8927
+assertions, all green** (54 new cases). A staged install (13 files) made an
+envelope with an oval and a two-line name (`--fit 60x30`, mirrored, 45°, own
+wall and brim settings, plate locked), and Bambu Studio 2.9.2.65 sliced it from
+the command line: exit 0, no warnings, the letters in all four layers.
+
+**Still open:** see `open-items.md`, "`object add-text` (0.6.0)".

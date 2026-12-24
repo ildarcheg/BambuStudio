@@ -881,6 +881,52 @@ the cylinder, and so is the picture in the home screen's recent files.
 
 ---
 
+## Step 28: editable text (0.6.0)
+
+Adds a mirrored, turned name and checks that Bambu Studio's own Text tool
+leaves it in place. The Text tool is GUI code, so only this step tests it.
+
+```powershell
+$root = "$env:USERPROFILE\Documents\bambu-cli-signoff\add-text-0.6.0"
+New-Item -ItemType Directory -Force $root | Out-Null
+$tmpl = "$pwd\tests\cli\fixtures\local\temp_project_for_bambu_studio.3mf"
+$text = '--plate','Plate 01 test','--font','Segoe Script','--thickness','0.8','--name','Name'
+& $cli object add-text $tmpl @text --text 'John & Mary' --size 10.83 --rotate 45 --mirror --output "$root\name.3mf"
+& $cli object add-text $tmpl @text --text 'John &\nMary' --size 11 --rotate 45 --mirror --output "$root\two-lines.3mf"
+& $cli object add-text $tmpl @text --text 'John & Mary' --size 11 --bold --output "$root\bold.3mf"
+& $cli object list "$root\name.3mf"
+```
+
+**Expected:** every command exits 0; the third prints a `note:` about bold.
+The list shows `text="John & Mary" font="Segoe Script" size=10.83`.
+
+**[BS check] A (retype).** Open `name.3mf` and double-click the letters. The
+panel shows size 11 (it rounds) and angle 45. Type a longer name, then a
+shorter one. Save, close, open again. The text stays centred on the same point,
+mirrored, turned 45°, on the bed, in the same font and size.
+`object list` on the saved file still says `size=10.83`.
+
+[ ] open-and-verify in Bambu Studio
+
+**[BS check] B (drag and turn).** In the same file, close the panel, drag the
+letters a little, double-click them and type again. Then set Angle to 30 and
+back to 45. They stay mirrored and keep their size.
+
+[ ] open-and-verify in Bambu Studio
+
+**[BS check] C (two lines).** The same as A with `two-lines.3mf`, typing two
+lines of different length.
+
+[ ] open-and-verify in Bambu Studio
+
+**[BS check] D (bold).** Open `bold.3mf` and retype it. Note whether the
+letters stay bold. If they turn thin, that is the known reset (reference,
+"object add-text"), not a new fault; record which font the tool had used last.
+
+[ ] open-and-verify in Bambu Studio
+
+---
+
 ## Cleanup
 
 ```powershell

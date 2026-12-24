@@ -1,7 +1,9 @@
 # bambu-cli command reference
 
 Every command, option, output and exit code of `bambu-cli`, for any project
-that uses it. This page describes `bambu-cli 0.5.1`. `--designer-id` was
+that uses it. This page describes `bambu-cli 0.6.0`. `object add-text`, the
+plate lock and their manifest ops were checked against that binary on
+2026-12-23; `--designer-id` was
 checked against that binary on 2026-12-18; `set-thumbnail`, the plate picture
 rules and `--designer` against 0.5.0 on the same day; the custom G-code commands (`add-gcode`, `remove-gcode`, the
 two manifest ops and the `list-pauses` `gcode` field) against 0.4.0 on
@@ -23,11 +25,11 @@ lookup table behind it.
 - [inspect](#inspect)
 - [project](#project): `init`, `info`, `profile`, `aux`, `apply`
 - [plate](#plate): `add`, `remove`, `rename`, `list`, `center`,
-  `drop-to-bed`, `arrange`, `auto-orient`;
-  [pictures](#plate-pictures): `set-thumbnail`; [pauses](#plate-pauses):
+  `drop-to-bed`, `arrange`, `auto-orient`; [lock](#plate-lock): `lock`,
+  `unlock`; [pictures](#plate-pictures): `set-thumbnail`; [pauses](#plate-pauses):
   `add-pause`, `remove-pause`, `list-pauses`;
   [custom G-code](#plate-custom-g-code): `add-gcode`, `remove-gcode`
-- [object](#object): `add`, `list`, `remove`, `set-filament`,
+- [object](#object): `add`, `add-text`, `list`, `remove`, `set-filament`,
   `split-to-parts`, `merge-parts`, `auto-orient`
 - [config](#config): `set`, `unset`, `list`
 - [Manifest format (`project apply`)](#manifest-format-project-apply)
@@ -43,7 +45,7 @@ bambu-cli [--json] [--verbose] <group> [<command>] [arguments] [options]
 |---|---|
 | `--json` | Print one JSON object instead of text (see [Output](#output)). |
 | `--verbose` | Print Bambu Studio's internal log (info and above) to stderr, as lines starting `bambu-cli: [`. |
-| `--version` | Print `bambu-cli 0.3.0` and exit 0. |
+| `--version` | Print `bambu-cli <version>` and exit 0. |
 | `-h`, `--help` | Print help and exit 0. Works at every level: `bambu-cli object add --help`. |
 
 `--json` and `--verbose` must come **before** the group. After it they are a
@@ -162,15 +164,15 @@ Judge success by the exit code. In `--verbose` mode, some log lines say
 | Exit | `code` | Meaning |
 |---|---|---|
 | 0 | `ok` | Success. |
-| 1 | `usage_error` | Bad command line, or a bad manifest: unknown op or field, wrong JSON type, unsupported version. Also a filament slot out of range, an unknown aux folder, `--cover` given with `--cover-name`, a `--designer-id` that isn't digits, a pause or custom G-code layer or height that can't be used (layer below 2, not a layer top, two on one layer), or custom G-code text the CLI refuses (see [Plate custom G-code](#plate-custom-g-code)). |
-| 2 | `file_not_found` | Input `.3mf`, manifest, STL, aux source, `--gcode-file` or `set-thumbnail` file missing. |
+| 1 | `usage_error` | Bad command line, or a bad manifest: unknown op or field, wrong JSON type, unsupported version. Also a filament slot out of range, an unknown aux folder, `--cover` given with `--cover-name`, a `--designer-id` that isn't digits, a pause or custom G-code layer or height that can't be used (layer below 2, not a layer top, two on one layer), or custom G-code text the CLI refuses (see [Plate custom G-code](#plate-custom-g-code)). For `add-text`: a blank text, a value out of range, or no size that fits. |
+| 2 | `file_not_found` | Input `.3mf`, manifest, STL, font file, aux source, `--gcode-file` or `set-thumbnail` file missing. |
 | 3 | `parse_failure` | Input is not a readable `.3mf`, or the manifest is not valid JSON. |
-| 4 | `bad_config` | Unknown setting key or invalid value, a system-managed key, a cover that isn't PNG/JPEG, a plate thumbnail that isn't a usable PNG, an invalid aux name, or a field that can't be cleared. |
+| 4 | `bad_config` | Unknown setting key or invalid value, a system-managed key, a cover that isn't PNG/JPEG, a plate thumbnail that isn't a usable PNG, an invalid aux name, a field that can't be cleared, a font that isn't installed or can't be used, or a character the font can't draw. |
 | 5 | `duplicate_name` | Plate name already used, or a merge target part name already used. Also an aux file name already used by different content without `--force`, or a pause (or custom G-code) already on that layer. |
 | 6 | `unknown_reference` | Plate, object, part, aux entry or set key not found, or nothing where `remove-pause` or `remove-gcode` looked. |
-| 7 | `invalid_state` | The operation can't apply in the current state: a plate that isn't empty, a mesh that won't split, parts that can't merge, an orientation failure, `--designer-id` in a project without a designer, a pause or custom G-code the plate can't take (see [Plate pauses](#plate-pauses)), or a pause G-code key that pauses still need. |
+| 7 | `invalid_state` | The operation can't apply in the current state: a plate that isn't empty, a mesh that won't split, parts that can't merge, a text object to split or merge, a locked plate to arrange, center or auto-orient, an orientation failure, `--designer-id` in a project without a designer, a pause or custom G-code the plate can't take (see [Plate pauses](#plate-pauses)), or a pause G-code key that pauses still need. |
 | 8 | `invariant_violation` | The saved file failed a post-write check; nothing was replaced. |
-| 9 | `placement_failure` | A manually placed object is off the bed, or `plate arrange` can't fit the objects. |
+| 9 | `placement_failure` | A manually placed object or a text is off the bed, or `plate arrange` can't fit the objects. |
 
 ## inspect
 
@@ -363,7 +365,9 @@ bambu-cli plate auto-orient <in.3mf> --plate <name>         [--output <out>]
 | `arrange` | Lays the plate's objects out without overlap, like Bambu Studio's per-plate Arrange button. It uses the project's bed shape, excluded areas and spacing settings, may rotate objects about Z, and keeps their height. | 6; 9: objects don't fit; 1: unusable bed shape | `plate arranged: <name>` |
 | `auto-orient` | Picks an orientation for every object on the plate (as `object auto-orient` does), then rests each on the bed. It doesn't centre or arrange them. | 6; 7: orientation failed | `plate auto-oriented: <name>` |
 
-`plate list` JSON `data`: `{"plate_count": N, "plates": ["", "Second", ...]}`.
+`plate list` JSON `data`:
+`{"plate_count": N, "plates": ["", "Second", ...], "locked": ["Second"]}`.
+`locked` (0.6.0) names the locked plates, in plate order.
 
 An empty plate is a no-op for `center`, `drop-to-bed`, `arrange` and
 `auto-orient`.
@@ -371,6 +375,25 @@ An empty plate is a no-op for `center`, `drop-to-bed`, `arrange` and
 `plate remove` also moves the later plates' pauses (and any other per-layer
 G-code items) up with their plates, so each keeps its own. Bambu Studio's
 own plate delete does not. Their pictures move with them too.
+
+### Plate lock
+
+```
+bambu-cli plate lock   <in.3mf> --plate <name> [--output <out>]
+bambu-cli plate unlock <in.3mf> --plate <name> [--output <out>]
+```
+
+Since 0.6.0. Sets or clears Bambu Studio's own plate lock. Use it when
+objects have to keep their places relative to each other, for example a name
+standing inside an open frame.
+
+- Bambu Studio's Arrange and Auto-orient skip a locked plate.
+- `plate arrange`, `plate center` and `plate auto-orient` refuse one (exit 7),
+  and so does `object auto-orient` if any object of that name is on one.
+  Nothing is moved. Before 0.6.0 the CLI ignored the lock.
+- Adding and removing objects, settings and `plate drop-to-bed` work as usual.
+- Locking a locked plate is fine. Errors: 6 (plate not found).
+- Text: `plate locked: <name>`, `plate unlocked: <name>`
 
 ### Plate pictures
 
@@ -730,6 +753,94 @@ Adds an STL as a new object on a plate.
   malformed vector), 9 (off the bed).
 - Text: `object added: <name> -> <file>`
 
+### object add-text
+
+```
+bambu-cli object add-text <in.3mf> --plate <plate> --text <text>
+                          (--font <face name> | --font-file <file>)
+                          (--size <mm> | --cap-height <mm> | --fit <W>x<H>)
+                          --thickness <mm>
+                          [--at x,y] [--rotate <deg>] [--mirror]
+                          [--align left|center|right] [--valign top|middle|bottom]
+                          [--char-gap <mm>] [--line-gap <mm>] [--bold] [--italic]
+                          [--name <name>] [--filament <slot>] [--dry-run] [--output <out>]
+```
+
+Since 0.6.0. Adds the kind of text Bambu Studio's **Text shape** tool makes
+when nothing is selected: it prints as it is, and anyone can click it in
+Bambu Studio and type something else. The new letters appear at the same
+place, in the same size, turned and mirrored the same way.
+
+**What the person who edits it needs:**
+- **Bambu Studio 2.9 or later.** The letters are redrawn by their program.
+  In 2.8.4, turning the text in the tool drops the mirror. Up to 2.8.3 a new
+  text lands a little off-centre, and two lines come out wrong. Slicing and
+  printing the text as it is doesn't depend on the version.
+- **The font.** The project stores only its name. If it isn't installed, Bambu
+  Studio uses another one at the first edit and gives no warning. Segoe Script,
+  for example, comes with Windows but not with macOS.
+
+**Text and font:**
+- `--text`: `\n` starts a new line and `\\` is a backslash. Any other
+  backslash stays as typed.
+- `--font`: an installed font, by the name Bambu Studio lists. Windows only; on
+  macOS use `--font-file`.
+- `--font-file`: a `.ttf`, `.otf` or `.ttc` file. Its regular style only: the
+  tool would replace bold or italic letters by regular ones.
+- Nothing is replaced silently. A font that isn't installed, and a character
+  the font can't draw (named as `U+XXXX`), are exit 4. That includes tabs,
+  no-break spaces and emoji.
+- `--bold` and `--italic` are the tool's **B** and **I** buttons. Bambu Studio
+  may reset bold when the text is opened, depending on the font its tool used
+  last, and the letters then turn thin at the next edit. So `--bold` adds a
+  note to the output.
+
+**Size**, exactly one of:
+- `--size`: Bambu Studio's font size, 1 to 1000. Its size box shows whole
+  numbers only.
+- `--cap-height`: the largest size at which a capital H is at most this high.
+- `--fit WxH`: the largest size at which the letters fit into W × H mm,
+  measured along and across the text, before the turn.
+
+The last two give a size rounded down to 0.01 mm. `--thickness` is the height
+of the letters above the bed.
+
+**Place:**
+- `--at` is where the text's **anchor** goes, in mm from the plate's corner.
+  Without it, the middle of the plate. The anchor is the point the alignment
+  is measured from, and the point that stays put when the text is edited. It is
+  not the middle of the letters, which usually reach further on one side of it
+  than on the other. `bbox` in the output says where they are.
+- `--mirror` mirrors along the reading direction; `--rotate` then turns the
+  result counter-clockwise, seen from above, by -180 to 180 degrees.
+- The letters rest on z=0. If they reach off the plate, the command exits 9.
+- `plate arrange` and `plate center`, and Arrange in Bambu Studio, move a text
+  like any other object. [Lock the plate](#plate-lock) to keep it in place.
+
+**Output.** Text: `text added: <name> -> <file>`, plus `note: ...` lines. JSON
+`data`:
+
+```
+{"name": "Name", "plate": "Plate 01 test", "text": "John &\nMary",
+ "font": "Segoe Script", "font_installed": true,
+ "size": 11.65, "cap_height": 9.6249, "width": 47.5386, "height": 29.9896,
+ "anchor": [128.0, 128.0],
+ "bbox": {"min": [105.1729, 106.4506, 0.0], "max": [148.8098, 150.0145, 0.8]},
+ "rotate": 45.0, "mirror": true, "notes": [], "dry_run": true}
+```
+
+- `width` and `height` are along and across the text; `anchor` and `bbox` are
+  mm on the plate, after mirror and turn.
+- `font_installed` is `null` where the CLI can't tell (macOS).
+- `--dry-run` reports the same and writes nothing. Use it to measure.
+
+**Other commands.** Settings, filament and the rest work as for any object, by
+`--name` (default `Text`), and leave the text editable. `split-to-parts` and
+`merge-parts` refuse a text (exit 7). To change a text, remove it and add it
+again.
+
+Errors: 1, 2, 4, 6 (plate not found), 9.
+
 ### object list
 
 ```
@@ -741,6 +852,9 @@ Lists every object, copies included, in project order.
 - Text: one `[<plate>] <name> (extruder=<slot>)` per line.
 - JSON `data`: `{"object_count": N, "objects": [{"name": "cube", "plate": "Second", "extruder": 1}, ...]}`.
   `extruder` is the object's filament slot.
+- A text object (0.6.0) also has ` text="John &\nMary" font="Segoe Script" size=11`
+  at the end of its line, with line breaks as `\n`, and in JSON
+  `"text": {"text": "John &\nMary", "font": "Segoe Script", "size": 11.0}`.
 - With `--plate`, only objects on that plate are listed. An unknown plate
   name gives an empty list and exit 0.
 
@@ -914,12 +1028,14 @@ A UTF-8 JSON file:
 | `plate.drop-to-bed` | `plate` | |
 | `plate.arrange` | `plate` | |
 | `plate.auto-orient` | `plate` | |
+| `plate.lock`, `plate.unlock` | `plate` | |
 | `plate.set-thumbnail` | `plate`, `file` | |
 | `plate.add-pause` | `plate`, plus `layers` and/or `z` | |
 | `plate.remove-pause` | `plate`, plus `layers` and/or `z`, **or** `"all": true` | |
 | `plate.add-gcode` | `plate`, plus `layers` and/or `z`, plus `gcode` **or** `gcode_file` | |
 | `plate.remove-gcode` | `plate`, plus `layers` and/or `z`, **or** `"all": true` | |
 | `object.add` | `plate`, `stl` | `name`, `filament`, `count`, `translate`, `rotate`, `scale` |
+| `object.add-text` | `plate`, `text`, `thickness`, one of `font` / `font_file`, one of `size` / `cap_height` / `fit` | `at`, `rotate`, `mirror`, `align`, `valign`, `char_gap`, `line_gap`, `bold`, `italic`, `name`, `filament` |
 | `object.remove` | `name` | |
 | `object.set-filament` | `name`, `filament` | `part` |
 | `object.auto-orient` | `name` | |
@@ -941,6 +1057,13 @@ A UTF-8 JSON file:
 - `scale`: a number (uniform), or an object with any of `x`, `y`, `z`. A
   missing axis is 1.
 - An empty `translate`, `rotate` or `scale` object counts as absent.
+- In `object.add-text`:
+  - `size`, `cap_height`, `thickness`, `rotate`, `char_gap` and `line_gap`:
+    numbers. Here `rotate` is one number, the turn in degrees.
+  - `at` is `[x, y]` and `fit` is `[W, H]`, arrays of two numbers.
+  - `mirror`, `bold` and `italic`: `true` or `false`.
+  - `text` is taken **as written**: JSON's own `\n` is the line break, and
+    nothing more is unescaped.
 - In the pause and custom G-code ops:
   - `plate` must be a non-empty string.
   - `layers`: a non-empty array of integers from 2 to 2147483647. `13.0`,
@@ -988,7 +1111,7 @@ that added the pause, and nothing is written:
 - Pauses already in the input project are never re-checked.
 - When several fail, the earliest add step is reported.
 
-**File paths:** a relative `stl`, `gcode_file` or `file` path is resolved against
+**File paths:** a relative `stl`, `font_file`, `gcode_file` or `file` path is resolved against
 the **manifest's folder**, not the current directory. An absolute path with forward slashes
 works on every platform and needs no JSON escaping.
 
@@ -1019,5 +1142,8 @@ object step, or the picture is dropped.
 - **Which point is placed.** An object is placed by the centre of its
   bounding box, so the STL's own origin doesn't matter. Rotation and scale
   pivot about that centre.
-- **Checking positions.** No command reports where objects sit. To check a
+  A text is the exception: it is placed by its anchor (see
+  [object add-text](#object-add-text)).
+- **Checking positions.** Only `object add-text` reports where its object
+  sits. To check a
   saved file, read it; the guide's `check_positions()` does this.

@@ -97,6 +97,29 @@ fix and all six macOS/Clang-21 hunks (`check_cxx_compiler_flag` probe,
 `wxMediaCtrl2.h`). Upstream's versions are in several cases strictly
 better.
 
+## Copied from the GUI
+
+`object add-text` (0.6.0) has to make the same letters as Bambu Studio's Text
+tool, whose layout code lives in the GUI library. `src/cli/text_layout.cpp`
+holds a copy. At every port, diff these between the old and the new tag:
+
+| Original | Copy, or what depends on it |
+|---|---|
+| `src/slic3r/GUI/Jobs/EmbossJob.cpp`: `calc_position_points`, `calc_line_align_shifts`, `calc_position_points_by_lines` | `letter_positions`, `align_shift`, `text_positions` |
+| same: `create_all_char_mesh`, `calc_project_tran`, `calc_mesh_offset`, `SAFE_SURFACE_OFFSET`, `CreateObjectTextJob` | `build_text_mesh` |
+| same: `GenerateTextJob::get_sub_mesh_tran` | `text_letter_transformation` |
+| `src/slic3r/GUI/Gizmos/GLGizmoText.cpp`: `get_text_info`, `set_default_boldness`, `update_default_italic`, `line_gap_mm_to_font_points`, `TextDataBase::create_shape`, `create_default_styles` | `make_text_info` |
+| same: `select_facename`, and `WxFontUtils::create_font_file` | `text_font.cpp` |
+| same: `load_init_text`, `update_text_tran_in_model_object`, `absorb_text_scale_into_parameters`, `normalize_absorbed_text_scale`, `generate_text_tran_in_world` | the replay in `tests/cli/unit/test_text_edit_replay.cpp` |
+| `GLGizmoText.hpp`: `CUR_FONT_VERSION` | `TEXT_TOOL_VERSION` |
+| Eigen's `computeRotationScaling` (`src/eigen/.../Transform.h`), used by `Geometry::Transformation` | `TEXT_MIRROR_SCALE` |
+
+Two tests notice a change that matters: `[text_layout]` compares our letters
+with files Bambu Studio saved (`tests/cli/fixtures/text/`), and `[text_replay]`
+replays the tool's edits at every angle. The fixtures are only as new as the
+version that saved them: after a port, let the user retype and save one again
+in the new Bambu Studio, blank its `DesignerUserId`, and add it.
+
 ## Promotion push sequence
 
 Run only with the user's explicit approval, in this order:

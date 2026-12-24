@@ -73,6 +73,21 @@ tracked only in the root `CLAUDE.md` "Downstream consumer" block and in
 `status.md`. It is deliberately not repeated here, so it cannot go
 stale here.
 
+## `object add-text` (0.6.0): what is still to check
+
+- **Options waiting for a file from Bambu Studio.** Our letters are proven
+  equal to the program's only for one centred, regular line without gaps
+  (`tests/cli/fixtures/text/mirrored_45.3mf`). Two lines, left / right / top /
+  bottom alignment, both gaps, bold and italic follow the program's source but
+  are not compared with it yet. The user makes `text-one-line.3mf`,
+  `text-two-lines.3mf` and `text-styled.3mf`; blank the `DesignerUserId`, put
+  them into that folder, and the `[text_layout]` test checks them without a
+  code change. Don't deploy 0.6.0 for those options before that.
+- **Manual test step 28** (all four checks). The spike file passed checks A and
+  B by hand on 2026-12-23, but it came from the spike, not from this command.
+- `--font` by name on macOS needs a CoreText lookup; `--font-file` works there.
+- Not built or run on the Mac yet.
+
 ## Known gaps
 
 - 2.08 mixed (virtual) filaments, `PlateData::mixed_filaments_info` and

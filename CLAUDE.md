@@ -61,6 +61,11 @@ machine that wrote it.
   The gray placeholder must not get a `thumbnail_file` entry, or Bambu Studio
   never redraws it. Keep `SaveStrategy::UseLoadedId`: `pick_N.png` encodes
   the object ids.
+- **Text objects (0.6.0):** never centre or mirror a text's mesh; turn and
+  mirror go in the instance, mirrored axis scaled by `TEXT_MIRROR_SCALE`
+  (`src/cli/text_layout.hpp`). With an exact mirror Bambu Studio resizes or
+  un-mirrors the text at the buyer's first edit. The layout code is a copy of
+  GUI code: `docs/cli/porting.md`, "Copied from the GUI".
 - **stdout is output only:** a Boost.Log sink sends libslic3r's log to
   stderr, fatal-only unless `--verbose`. Without a sink, Boost.Log's
   fallback prints to stdout and breaks `--json`.
@@ -119,9 +124,10 @@ macOS: pin `SDKROOT` to `MacOSX26.5.sdk` and configure with
 `-DCMAKE_POLICY_VERSION_MINIMUM=3.5`; the recipe is in
 `docs/cli/build.md`.
 
-Last green: 652 cases / 8149 assertions on both machines (2026-12-21).
-Nearly all of the run time is one test, `plate_arrange: too-many-objects`;
-the rest can run beside it in parallel processes, each with its own `TEMP`.
+Last green: 706 cases / 8927 assertions on Windows (2026-12-23); the Mac's
+last run is 652 / 8149 (2026-12-21). Nearly all of the run time is one test,
+`plate_arrange: too-many-objects`; the rest can run beside it in parallel
+processes, each with its own `TEMP`.
 
 ## Install and deploy
 
