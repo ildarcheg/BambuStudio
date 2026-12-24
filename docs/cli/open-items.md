@@ -75,22 +75,17 @@ stale here.
 
 ## `object add-text` (0.6.0): what is still to check
 
-- **Options waiting for a file from Bambu Studio.** Our letters are proven
-  equal to the program's only for one centred, regular line without gaps
-  (`tests/cli/fixtures/text/mirrored_45.3mf`). Two lines, left / right
-  alignment, both gaps, bold and italic follow the program's source but
-  are not compared with it yet. The user makes `text-one-line.3mf`,
-  `text-two-lines.3mf` and `text-styled.3mf` (two lines, left aligned, text gap
-  0.5, line gap 1, bold, italic); blank the `DesignerUserId`, put
-  them into that folder, and the `[text_layout]` test checks them without a
-  code change. 0.6.0 is installed since 2026-12-24 (the user's
-  decision, for the exit fix); don't use those options for real orders before
-  that. Save
-  `text-styled.3mf` in the session that made the text, without opening the text
-  again: a reopened text gets a few font units more between its letters, which
-  can exceed the test's 0.02 mm. (The review recomputed 162 layouts of 1 to 3
-  lines with every alignment and gaps from the font files: at most 0.000004 mm
-  off. Bold was only read.)
+Signed off on Windows on 2026-12-24 (manual test step 28). Left:
+
+- **Right alignment has no sample from Bambu Studio.** `[text_layout]` compares
+  our letters with four projects the program saved (`tests/cli/fixtures/text/`):
+  one line, two lines, mirrored and turned, and one with left alignment, both
+  gaps, bold and italic. All four are identical (2026-12-24). To add one, make
+  the text in the panel, save it without opening the text again (a reopened
+  text can get a few font units more between its letters), blank the
+  `DesignerUserId` and put the file there. The review also recomputed 162
+  layouts of 1 to 3 lines with every alignment and gaps from the font files: at
+  most 0.000004 mm off.
 - **`--valign top` / `bottom` can't be compared with such a file.** Bambu
   Studio 2.9.2's Text panel has no vertical alignment: its buttons are
   commented out in `GLGizmoText.cpp`. The project stores the setting and the
@@ -98,9 +93,6 @@ stale here.
   own has an option, except the Boldness and Skew sliders under "Advanced
   settings" (`--bold` and `--italic` set the values of the **B** and **I**
   buttons).
-- **Manual test step 28**, save and reopen. The user reported the checks OK on
-  2026-12-24, but the test files on disk are unchanged, so that part is only
-  known from the spike file (retyped and saved on 2026-12-23).
 - `--font` by name on macOS needs a CoreText lookup; `--font-file` works there.
 - Not built or run on the Mac yet. A font whose name table has no
   Windows-platform names is refused as "not usable"; try some of macOS's own

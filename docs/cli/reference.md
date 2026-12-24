@@ -796,10 +796,11 @@ place, in the same size, turned and mirrored the same way.
   note to the output.
 - A font file whose font isn't installed on this computer adds a note too:
   Bambu Studio here would draw another font at the first edit.
-- How far this is checked: for one centred line in regular style, the letters
-  are identical to those of a file Bambu Studio 2.9.2.65 saved. Several lines,
-  the other alignments, gaps, bold and italic follow its source code and are
-  not compared with its files yet (`open-items.md`).
+- How far this is checked: the letters are identical to those of files Bambu
+  Studio 2.9.2.65 saved, for one and two lines, centre and left alignment, both
+  gaps, bold and italic, in Segoe Script. `--align right` and `--valign top` /
+  `bottom` follow its source code only; its Text panel has no buttons for
+  `--valign`.
 
 **Size**, exactly one of:
 - `--size`: Bambu Studio's font size, 1 to 1000. Its size box shows whole

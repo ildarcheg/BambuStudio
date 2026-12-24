@@ -78,7 +78,8 @@ such step and gets a plain rotation.
 ### What it does not prove
 
 - The comparison covers one centred, regular line without gaps. Two lines,
-  other alignments, gaps, bold and italic are checked by the fixtures below.
+  other alignments, gaps, bold and italic are checked by the fixtures below
+  (done 2026-12-24, all identical).
 - The buyer's program version matters. Slicing works anywhere, but editing is
   the job of the buyer's own Text tool (read at the release tags, not run):
 

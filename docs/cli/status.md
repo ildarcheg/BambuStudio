@@ -2380,3 +2380,21 @@ and the same letters. No code change.
 The user reported manual test step 28 as OK. Save and reopen are not confirmed:
 the test files on disk are unchanged. The comparison with files made in the
 panel is still open (`open-items.md`).
+
+### `object add-text` signed off (Windows, 2026-12-24)
+
+By the user in Bambu Studio 2.9.2.65, with the installed 0.6.0:
+
+- **Same letters as the panel.** Three texts made in the Text panel and saved:
+  one line, two lines, and two lines left aligned with text gap 0.5, line gap
+  1, bold and italic. Settings equal, every point of the letters at distance
+  0.0 mm from ours. They are now `one_line.3mf`, `two_lines.3mf` and
+  `styled.3mf` in `tests/cli/fixtures/text/` (`DesignerUserId` blanked).
+- **Save and reopen.** `two-lines.3mf` and `name.3mf` (size 10.83, shown as 11),
+  retyped and saved: same position, turn, mirror and size, and the new letters
+  equal ours. `two-lines.3mf` was opened again and looked right.
+- Suite with the new samples: **716 cases / 9087 assertions, all green**. No
+  code change, so the installed binary stays.
+
+Not compared with the program: right alignment. `--valign top` / `bottom` can't
+be, the panel has no such buttons.
