@@ -2406,3 +2406,77 @@ on top of the Mac's `b2a16be3f`, which had not been pulled here; `src/` and
 `tests/` are the same as in the tested version. `master` went forward without a
 merge commit and was pushed to `origin` as a normal, not forced, push. The Mac
 has not built 0.6.0 yet.
+
+## 2026-12-24: bambu-cli 0.6.0 on macOS
+
+Closes "The Mac has not built 0.6.0 yet" above. No code change was needed.
+
+- **Pull:** `git pull --ff-only origin master` fast-forwarded the Mac's
+  `master` from `b2a16be3f` to `06a697fec` (13 commits). No local commits,
+  nothing forced.
+- **Build:** `SDKROOT` pinned to `MacOSX26.5.sdk`, then
+  `cmake --build . --target bambu-cli cli_tests` in the existing
+  `build/arm64`: exit 0, about 3 minutes, deps untouched. No warnings in
+  `src/cli` or `tests/cli`; the 10 distinct compiler warnings are the known
+  upstream header ones, plus the known Imath/zstd `ld` warnings.
+- **Tests:** `cli_tests --order rand --warn NoAssertions` in two processes at
+  once, each with its own `TMPDIR`: `plate_arrange: too-many-objects` alone
+  (1 case / 2403 assertions) and every other test (711 / 6577). Together **712
+  cases / 8980 assertions, all green**. Windows has 716 / 9087. The `_WIN32`
+  guards account for all of it, worked out before the run:
+
+  | Guarded test | Cases | Assertions |
+  |---|---|---|
+  | Letters against Bambu Studio's (needs Segoe Script; one `SUCCEED` here) | 0 | -92 |
+  | `load_installed_font` (3) and "says whether the face is installed" | -4 | -11 |
+  | "a temp folder in use is left alone" (an open file blocks deletion) | -1 | -5 |
+  | The note about a font that isn't installed | 0 | -1 |
+  | "points to --font-file off Windows" (not on Windows) | +1 | +2 |
+
+  So the comparison with letters made by Bambu Studio itself has not run on
+  macOS.
+- **Deploy:** `~/Documents/bambu-cli-bin` (0.5.1) copied to
+  `~/Documents/bambu-cli-bin.0.5.1`, then the component install: exit 0, one
+  file (~64.1 MB). `bambu-cli --version` prints `bambu-cli 0.6.0`, `otool -L`
+  lists only `/usr/lib` and `/System/Library`, and the UUID is that of the
+  build that ran the tests.
+- **Smoke of the installed binary:** both sequences of `build.md` exit 0.
+  `object add-text` ('John &\nMary', HarmonyOS Sans SC from
+  `resources/fonts`, `--fit 40x20 --thickness 0.8 --rotate 45 --mirror --align
+  left --char-gap 0.5 --line-gap 1 --italic`) gives **the same numbers as
+  Windows to the last printed digit**: size 8.68, cap_height 6.3538, width
+  29.8854, height 19.99, anchor [128, 128], bbox [101.3296, 107.5002, 0.0] to
+  [133.6939, 131.4978, 0.8]. `font_installed` is `null`, as it should be here.
+  - `object list` shows `text="John &\nMary" font="HarmonyOS Sans SC"
+    size=8.68`.
+  - `plate lock` exits 0; `plate arrange` on that plate then exits 7 and
+    leaves the file as it was.
+  - `--font "Arial"` exits 4 and points to `--font-file`.
+  - Successful commands leave no folder of their own under
+    `$TMPDIR/bamboo_model`, only the empty day folder. Failed ones still leave
+    one each (`open-items.md`, "Known gaps").
+- **macOS's own fonts:** `add-text --font-file --dry-run` with the text "John"
+  on all 370 `.ttf`, `.ttc` and `.otf` files of `/System/Library/Fonts` and its
+  `Supplemental` folder. No crash; every refusal is exit 4 with a message.
+  - **102 work**, among them Arial, Arial Black, Arial Narrow, Avenir,
+    Baskerville, Bodoni 72, Chalkduster, Charter, Comic Sans MS, Courier New,
+    Didot, Georgia, Hiragino Sans GB, Impact, Noteworthy, Palatino, PT Sans, PT
+    Serif, Rockwell, Snell Roundhand, STHeiti, Tahoma, Times New Roman,
+    Trebuchet MS and Verdana. Eight of the 102 (New York, SF Compact, SF NS
+    Mono and others) have a face name starting with a dot, macOS's mark for
+    hidden system fonts, so they are a poor choice for a text others will edit.
+  - **60 are refused as "not usable".** 54 have a family name for the Macintosh
+    platform only: Helvetica, Helvetica Neue, Times, Courier, Menlo, Monaco,
+    Geneva, Lucida Grande, Optima, Marker Felt, Apple SD Gothic Neo, American
+    Typewriter, Apple Chancery, Big Caslon, Bradley Hand, Chalkboard, Cochin,
+    Copperplate, Futura, Gill Sans, Herculanum, Hoefler Text, Papyrus,
+    Phosphate, Savoye LET, Skia, Zapfino and others. Webdings and the three
+    Wingdings have only a symbol character map, which `stb_truetype` doesn't
+    take; `SFIndia.ttc` has CFF2 outlines; `NISC18030.ttf` lacks `head`, `hhea`
+    and `hmtx`.
+  - 51 are refused as a bold or italic style. Four of these are collections
+    whose first font is bold (Avenir Next, Avenir Next Condensed, Kohinoor
+    Gujarati, PT Mono), so their regular style can't be reached.
+  - 157 have no Latin letters ("can't draw the character ..."), mostly Noto
+    fonts for other scripts; they pass the font checks.
+- Nothing was opened in Bambu Studio on the Mac.

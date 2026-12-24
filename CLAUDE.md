@@ -124,10 +124,10 @@ macOS: pin `SDKROOT` to `MacOSX26.5.sdk` and configure with
 `-DCMAKE_POLICY_VERSION_MINIMUM=3.5`; the recipe is in
 `docs/cli/build.md`.
 
-Last green: 716 cases / 9087 assertions on Windows (2026-12-24); the Mac's
-last run is 652 / 8149 (2026-12-21). Nearly all of the run time is one test,
-`plate_arrange: too-many-objects`; the rest can run beside it in parallel
-processes, each with its own `TEMP`.
+Last green (2026-12-24, `bambu-cli 0.6.0`): 716 cases / 9087 assertions on
+Windows, 712 / 8980 on the Mac; the difference is the `_WIN32`-only tests.
+Nearly all of the run time is one test, `plate_arrange: too-many-objects`;
+the rest can run beside it in parallel processes, each with its own `TEMP`.
 
 ## Install and deploy
 
