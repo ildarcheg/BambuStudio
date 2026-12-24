@@ -40,6 +40,7 @@ set(BAMBU_CLI_CORE_SOURCES
     project_ops.cpp
     project_tab_ops.cpp
     text_font.cpp
+    text_layout.cpp
     commands/project.cpp
     commands/project_apply.cpp
     commands/project_tab.cpp
