@@ -15,7 +15,8 @@
 //      that emit_ok will print. The mutator may throw a typed/stdlib
 //      exception on error.
 //   3. save_project(state, out_path). On failure, emit + exit.
-//   4. emit_ok(mode, "ok", success_msg).
+//   4. emit_ok(mode, "ok", success_msg), with state.notes and a note for
+//      every object whose variable layer heights no longer fit.
 //
 // With save = false (a verb's --dry-run) step 3 is skipped.
 //
@@ -33,6 +34,7 @@
 #include "../exit_codes.hpp"
 #include "../io.hpp"
 #include "../json_output.hpp"
+#include "../project_ops.hpp"
 #include "../project_state.hpp"
 
 #include <cstdlib>
@@ -42,6 +44,7 @@
 #include <typeindex>
 #include <unordered_map>
 #include <utility>
+#include <vector>
 
 namespace bambu_cli {
 
@@ -72,48 +75,20 @@ namespace mutation_detail {
 template <typename Mutator>
 inline constexpr bool returns_output_v = std::is_same_v<
     std::decay_t<std::invoke_result_t<Mutator&, ProjectState&>>, MutationOutput>;
+
+// Show <notes> with the result: a "note: " line each in text mode, entries of
+// data.notes in JSON mode, after any the command put there itself.
+inline void add_notes(OutputMode mode, const std::vector<std::string>& notes, MutationOutput& result)
+{
+    for (const std::string& note : notes) {
+        if (mode == OutputMode::Json) result.data["notes"].push_back(note);
+        else result.message += "\nnote: " + note;
+    }
+}
 } // namespace mutation_detail
 
-// Message-only mutator: returns the success message (std::string).
-template <typename Mutator,
-          std::enable_if_t<!mutation_detail::returns_output_v<Mutator>, int> = 0>
-void run_mutation(OutputMode mode,
-                  const std::string& in_path,
-                  const std::string& out_path,
-                  Mutator&& mut,
-                  const MutationExceptionMap& overrides = {},
-                  bool save = true)
-{
-    ProjectState state;
-    IoResult lr = load_project(in_path, state);
-    if (!lr.ok) {
-        emit_error(mode, lr.error_code, lr.error_message);
-        std::exit(lr.exit_code);
-    }
-
-    std::string success_msg;
-    try {
-        success_msg = mut(state);
-    } catch (const std::exception& e) {
-        auto d = bambu_cli::exception_dispatch::dispatch(e, overrides);
-        emit_error(mode, d.code, d.message);
-        std::exit(d.exit_code);
-    }
-
-    if (save) {
-        const std::string& out = out_path.empty() ? in_path : out_path;
-        IoResult sr = save_project(state, out);
-        if (!sr.ok) {
-            emit_error(mode, sr.error_code, sr.error_message);
-            std::exit(sr.exit_code);
-        }
-    }
-
-    emit_ok(mode, "ok", success_msg);
-}
-
 // Data-returning mutator: returns MutationOutput; its data goes into the
-// JSON envelope's `data`. Same load / dispatch / save envelope as above.
+// JSON envelope's `data`.
 template <typename Mutator,
           std::enable_if_t<mutation_detail::returns_output_v<Mutator>, int> = 0>
 void run_mutation(OutputMode mode,
@@ -132,7 +107,12 @@ void run_mutation(OutputMode mode,
 
     MutationOutput result;
     try {
+        // Any command can make an object's variable layer heights stop
+        // fitting, and Bambu Studio drops them without a word.
+        const std::vector<LayerHeightFacts> before = snapshot_layer_heights(state);
         result = mut(state);
+        mutation_detail::add_notes(mode, state.notes, result);
+        mutation_detail::add_notes(mode, layer_height_notes(before, state), result);
     } catch (const std::exception& e) {
         auto d = bambu_cli::exception_dispatch::dispatch(e, overrides);
         emit_error(mode, d.code, d.message);
@@ -149,6 +129,21 @@ void run_mutation(OutputMode mode,
     }
 
     emit_ok(mode, "ok", result.message, result.data);
+}
+
+// Message-only mutator: returns the success message (std::string).
+template <typename Mutator,
+          std::enable_if_t<!mutation_detail::returns_output_v<Mutator>, int> = 0>
+void run_mutation(OutputMode mode,
+                  const std::string& in_path,
+                  const std::string& out_path,
+                  Mutator&& mut,
+                  const MutationExceptionMap& overrides = {},
+                  bool save = true)
+{
+    run_mutation(mode, in_path, out_path,
+                 [&mut](ProjectState& state) { return MutationOutput{mut(state), nullptr}; },
+                 overrides, save);
 }
 
 } // namespace bambu_cli

@@ -5,11 +5,14 @@
 #include "../project_state.hpp"
 #include "../extern/CLI11/CLI11.hpp"
 #include "mutation_runner.hpp"
+#include "taper_output.hpp"
 
 #include <cerrno>
 #include <cmath>
 #include <cstdlib>
 #include <memory>
+#include <numeric>
+#include <optional>
 #include <sstream>
 #include <typeindex>
 #include <vector>
@@ -59,6 +62,44 @@ static bool parse_triple(const std::string& s, double& x, double& y, double& z,
     return false;
 }
 
+// --taper-*, shared by `object add` and `object set-taper`.
+struct TaperArgs {
+    double       from = 0., to = 0., step = 0., min = 0.;
+    CLI::Option *from_opt = nullptr, *to_opt = nullptr, *step_opt = nullptr, *min_opt = nullptr;
+};
+
+static void add_taper_options(CLI::App& cmd, TaperArgs& a) {
+    a.from_opt = cmd.add_option("--taper-from", a.from,
+                                "mm above the bed: from here up, each layer is slightly thinner than the one below");
+    a.to_opt   = cmd.add_option("--taper-to", a.to, "mm above the bed: thinning ends here (default: the object's top)");
+    a.step_opt = cmd.add_option("--taper-step", a.step,
+                                "mm each layer is thinner (default: what reaches the minimum at --taper-to)");
+    a.min_opt  = cmd.add_option("--taper-min", a.min, "thinnest layer, mm (default: the printer's minimum)");
+}
+
+// nullopt: no slope asked for.
+static std::optional<TaperParams> to_taper(const TaperArgs& a) {
+    if (a.from_opt->count() == 0) {
+        if (a.to_opt->count() + a.step_opt->count() + a.min_opt->count() != 0)
+            throw std::invalid_argument("--taper-to, --taper-step and --taper-min need --taper-from");
+        return std::nullopt;
+    }
+    TaperParams p;
+    p.from = a.from;
+    if (a.to_opt->count() != 0) p.to = a.to;
+    if (a.step_opt->count() != 0) p.step = a.step;
+    if (a.min_opt->count() != 0) p.min = a.min;
+    return p;
+}
+
+static MutationOutput with_tapers(std::string message, const std::vector<TaperReport>& reports) {
+    MutationOutput out;
+    for (const std::string& line : taper_lines(reports)) message += "\n" + line;
+    out.message = std::move(message);
+    for (const TaperReport& r : reports) out.data["tapers"].push_back(taper_json(r));
+    return out;
+}
+
 struct ObjectAddArgs {
     std::string in_path;
     std::string plate;
@@ -70,6 +111,7 @@ struct ObjectAddArgs {
     std::string translate; // "x,y[,z]" in mm
     std::string rotate;    // "rx,ry[,rz]" in degrees
     std::string scale;     // uniform "s" OR per-axis "x,y[,z]"
+    TaperArgs   taper;
 };
 
 struct ObjectAddTextArgs {
@@ -180,6 +222,7 @@ void register_object_subcommands(CLI::App& app, OutputMode* mode_out) {
                     "box goes (z=0 sinks it halfway; follow with plate drop-to-bed)");
     add->add_option("--rotate",    a->rotate,    "rx,ry[,rz] in degrees, about the part's centre");
     add->add_option("--scale",     a->scale,     "uniform s OR per-axis x,y[,z], about the part's centre");
+    add_taper_options(*add, a->taper);
     add->callback([a, mode_out]() {
         OutputMode mode = (mode_out && *mode_out == OutputMode::Json) ? OutputMode::Json : OutputMode::Text;
         const std::string& out = a->out_path.empty() ? a->in_path : a->out_path;
@@ -209,9 +252,51 @@ void register_object_subcommands(CLI::App& app, OutputMode* mode_out) {
             const ManualTransform* tf_ptr =
                 (tf.has_translate || tf.has_rotate || tf.has_scale) ? &tf : nullptr;
 
+            const std::optional<TaperParams> taper = to_taper(a->taper);
+
+            const int first = static_cast<int>(state.model.objects.size());
             add_object_to_plate(state, a->plate, a->stl, a->name,
                                 a->filament, tf_ptr, a->count, &ref);
-            return "object added: " + ref.object_name + " -> " + out;
+            const std::string message = "object added: " + ref.object_name + " -> " + out;
+            if (!taper) return MutationOutput{message, nullptr};
+            std::vector<int> added(state.model.objects.size() - static_cast<size_t>(first));
+            std::iota(added.begin(), added.end(), first);
+            return with_tapers(message, taper_objects(state, added, *taper));
+        });
+    });
+
+    // --- object set-taper / remove-taper --------------------------------
+    // Group-by-name, as set-filament.
+    struct SetTaperArgs { std::string in, name, out; TaperArgs taper; };
+    auto* stp = object->add_subcommand("set-taper",
+                                       "print the upper part of an object with thinner and thinner layers");
+    auto sta = std::make_shared<SetTaperArgs>();
+    stp->add_option("in",       sta->in,   "input .3mf")->required();
+    stp->add_option("--name",   sta->name, "object name (all copies updated)")->required();
+    add_taper_options(*stp, sta->taper);
+    sta->taper.from_opt->required();
+    stp->add_option("--output", sta->out,  "output .3mf (defaults to in-place)");
+    stp->callback([sta, mode_out]() {
+        OutputMode mode = (mode_out && *mode_out == OutputMode::Json) ? OutputMode::Json : OutputMode::Text;
+        const std::string& out = sta->out.empty() ? sta->in : sta->out;
+        run_mutation(mode, sta->in, out, [&](ProjectState& state) {
+            return with_tapers("taper set: " + sta->name, set_object_taper(state, sta->name, *to_taper(sta->taper)));
+        });
+    });
+
+    struct RemoveTaperArgs { std::string in, name, out; };
+    auto* rtp = object->add_subcommand("remove-taper",
+                                       "clear an object's variable layer heights, also ones made in Bambu Studio");
+    auto rta = std::make_shared<RemoveTaperArgs>();
+    rtp->add_option("in",       rta->in,   "input .3mf")->required();
+    rtp->add_option("--name",   rta->name, "object name (all copies updated)")->required();
+    rtp->add_option("--output", rta->out,  "output .3mf (defaults to in-place)");
+    rtp->callback([rta, mode_out]() {
+        OutputMode mode = (mode_out && *mode_out == OutputMode::Json) ? OutputMode::Json : OutputMode::Text;
+        const std::string& out = rta->out.empty() ? rta->in : rta->out;
+        run_mutation(mode, rta->in, out, [&](ProjectState& state) {
+            const bool any = remove_object_taper(state, rta->name) > 0;
+            return (any ? "taper removed: " : "no variable layer heights on: ") + rta->name;
         });
     });
 
@@ -283,6 +368,14 @@ void register_object_subcommands(CLI::App& app, OutputMode* mode_out) {
                 };
                 if (o.text)
                     j["text"] = {{"text", o.text->text}, {"font", o.text->font}, {"size", round4(o.text->size)}};
+                if (o.layer_heights) {
+                    const ListedLayerHeights& h = *o.layer_heights;
+                    j["layer_heights"] = {
+                        {"min", round4(h.min)},
+                        {"max", round4(h.max)},
+                        {"layers", h.layers ? nlohmann::json(*h.layers) : nlohmann::json(nullptr)},
+                        {"applies", h.applies ? nlohmann::json(*h.applies) : nlohmann::json(nullptr)}};
+                }
                 return j;
             },
             [](std::size_t, const ListedObject& o) {
@@ -292,6 +385,13 @@ void register_object_subcommands(CLI::App& app, OutputMode* mode_out) {
                 if (o.text)
                     s << " text=\"" << escape_text(o.text->text) << "\" font=\"" << o.text->font
                       << "\" size=" << round4(o.text->size);
+                if (o.layer_heights) {
+                    const ListedLayerHeights& h = *o.layer_heights;
+                    s << " layer-heights=";
+                    if (h.applies == false) s << "ignored";
+                    else s << round4(h.min) << "-" << round4(h.max);
+                    if (h.layers) s << " layers=" << *h.layers;
+                }
                 s << "\n";
                 return s.str();
             });

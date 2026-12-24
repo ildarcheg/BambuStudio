@@ -38,6 +38,7 @@ set(BAMBU_CLI_TEST_SOURCES
     e2e/test_plate_set_thumbnail.cpp
     e2e/test_object_add_text.cpp
     e2e/test_plate_lock.cpp
+    e2e/test_object_taper.cpp
     e2e/test_temp_folder.cpp
     # Unit tests: link project_ops directly; no subprocess.
     unit/unit_helpers.cpp
