@@ -186,6 +186,7 @@ std::vector<ConfigEntry> config_list(const ProjectState& state,
 //   std::invalid_argument if:
 //     - the object has != 1 volume                                  (-> exit 7 via override)
 //     - that volume is not ModelVolumeType::MODEL_PART              (-> exit 7 via override)
+//     - it is a text, which would no longer be editable             (-> exit 7)
 //     - the mesh has only 1 connected component                     (-> exit 7 via override)
 //
 // Returns the number of resulting volumes (always >= 2 on success).
@@ -262,6 +263,20 @@ OpResult object_auto_orient(ProjectState& state, const std::string& object_name)
 //   exit 9 (placement_failure)  — one or more items did not fit (bed_idx != 0)
 OpResult plate_arrange(ProjectState& state, const std::string& plate_name);
 
+// ---- Plate lock (2026-12-23) -----------------------------------------------
+
+// Set or clear the plate's lock, the format's own `locked` attribute. Bambu
+// Studio's Arrange and Auto-orient skip a locked plate. Here plate_center,
+// plate_arrange, plate_auto_orient and object_auto_orient refuse one with
+// InvalidStateError (exit 7) before they move anything; adding objects and
+// plate_drop_to_bed still work.
+// Errors:
+//   exit 6 (unknown_reference) — plate not found
+OpResult plate_set_locked(ProjectState& state, const std::string& plate_name, bool locked);
+
+// Names of the locked plates, in plate order.
+std::vector<std::string> list_locked_plate_names(const ProjectState& state);
+
 // ---- Text objects (2026-12-23) --------------------------------------------
 
 struct AddTextParams {
@@ -332,6 +347,7 @@ struct MergePartsParams {
 //   d. --into must not exist. Collision -> DuplicateNameError          (exit 5)
 //   e. --filament range [1, slot_count]. Out of range -> std::out_of_range (exit 6)
 //   f. Each source must be MODEL_PART. Not -> std::invalid_argument    (exit 7 via override)
+//      ... and not a text, which would no longer be editable           (exit 7)
 //   g. Each source mesh non-empty. Empty -> std::invalid_argument      (exit 7 via override)
 //   h. Filament agreement (if --filament not given). Disagree -> std::invalid_argument (exit 7)
 //   i. Per-volume config: only "extruder" allowed. Other key -> std::invalid_argument (exit 7)

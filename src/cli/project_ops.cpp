@@ -1078,6 +1078,10 @@ size_t split_object_to_parts(ProjectState& state, const std::string& name)
         throw InvalidStateError(
             "split-to-parts: volume type must be MODEL_PART");
 
+    if (vol->is_text())
+        throw InvalidStateError("split-to-parts: '" + name +
+                                "' is a text and would no longer be editable");
+
     // Align volume name with object name before split so resulting volumes
     // get sensible names (split() appends _1, _2, ...).
     vol->name = obj->name;
@@ -1159,6 +1163,9 @@ std::string merge_object_parts(ProjectState& state,
         if (obj->volumes[idx]->type() != Slic3r::ModelVolumeType::MODEL_PART)
             throw InvalidStateError(
                 "merge-parts: part '" + obj->volumes[idx]->name + "' is not MODEL_PART");
+        if (obj->volumes[idx]->is_text())
+            throw InvalidStateError("merge-parts: part '" + obj->volumes[idx]->name +
+                                    "' is a text and would no longer be editable");
     }
 
     // Step g: Each source mesh must be non-empty.
@@ -2040,8 +2047,28 @@ static PlateBedInfo plate_bed_info(const ProjectState& state,
     return info;
 }
 
+OpResult plate_set_locked(ProjectState& state, const std::string& plate_name, bool locked) {
+    const int idx = find_plate_by_name(state, plate_name);
+    if (idx < 0) throw std::out_of_range("plate '" + plate_name + "' not found");
+    state.plate_data[static_cast<size_t>(idx)]->locked = locked;
+    OpResult r; r.ok = true; return r;
+}
+
+std::vector<std::string> list_locked_plate_names(const ProjectState& state) {
+    std::vector<std::string> out;
+    for (const auto* pd : state.plate_data)
+        if (pd && pd->locked) out.push_back(pd->plate_name);
+    return out;
+}
+
+static void require_unlocked(const Slic3r::PlateData& pd, const std::string& verb) {
+    if (pd.locked)
+        throw InvalidStateError(verb + ": plate '" + pd.plate_name + "' is locked; unlock it with `plate unlock` first");
+}
+
 OpResult plate_center(ProjectState& state, const std::string& plate_name) {
     auto pairs = collect_plate_instances(state, plate_name);
+    require_unlocked(*state.plate_data[find_plate_by_name(state, plate_name)], "center");
     if (pairs.empty()) {
         OpResult r; r.ok = true; return r;
     }
@@ -2109,6 +2136,7 @@ OpResult plate_drop_to_bed(ProjectState& state, const std::string& plate_name) {
 
 OpResult plate_auto_orient(ProjectState& state, const std::string& plate_name) {
     auto pairs = collect_plate_instances(state, plate_name);
+    require_unlocked(*state.plate_data[find_plate_by_name(state, plate_name)], "auto-orient");
     if (pairs.empty()) {
         OpResult r; r.ok = true; return r;
     }
@@ -2131,6 +2159,11 @@ OpResult object_auto_orient(ProjectState& state,
     }
     if (matched_obj_idx.empty())
         throw std::out_of_range("object '" + object_name + "' not found");
+    for (const auto* pd : state.plate_data)
+        if (pd && std::any_of(pd->objects_and_instances.begin(), pd->objects_and_instances.end(), [&](const auto& on) {
+                return std::find(matched_obj_idx.begin(), matched_obj_idx.end(), on.first) != matched_obj_idx.end();
+            }))
+            require_unlocked(*pd, "auto-orient");
 
     for (int oi : matched_obj_idx) {
         auto& obj = *state.model.objects[oi];
@@ -2147,6 +2180,7 @@ OpResult object_auto_orient(ProjectState& state,
 
 OpResult plate_arrange(ProjectState& state, const std::string& plate_name) {
     auto pairs = collect_plate_instances(state, plate_name);
+    require_unlocked(*state.plate_data[find_plate_by_name(state, plate_name)], "arrange");
     if (pairs.empty()) {
         OpResult r; r.ok = true; return r;
     }

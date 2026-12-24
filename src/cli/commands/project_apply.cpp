@@ -419,6 +419,16 @@ HandlerRegistry::HandlerRegistry()
         plate_arrange(s, step["plate"].get<std::string>());
     };
 
+    for (const bool lock : {true, false}) {
+        const std::string op = lock ? "plate.lock" : "plate.unlock";
+        m_handlers[op].fn = [op, lock](ProjectState& s, const json& step) {
+            require_only(step, {"op", "plate"});
+            if (!step.contains("plate") || !step["plate"].is_string())
+                throw ManifestFieldError(op + ": missing or non-string 'plate'");
+            plate_set_locked(s, step["plate"].get<std::string>(), lock);
+        };
+    }
+
     m_handlers["plate.auto-orient"].fn = [](ProjectState& s, const json& step) {
         require_only(step, {"op", "plate"});
         if (!step.contains("plate") || !step["plate"].is_string())

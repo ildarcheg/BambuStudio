@@ -180,8 +180,30 @@ void register_plate_subcommands(CLI::App& app, OutputMode* mode_out) {
                 std::ostringstream s;
                 s << (i + 1) << "  " << n << "\n";
                 return s.str();
-            });
+            },
+            {{"locked", list_locked_plate_names(state)}});
     });
+
+    // --- plate lock / unlock ------------------------------------------
+    for (const bool lock : {true, false}) {
+        struct A { std::string in, plate, out; };
+        auto* sc = plate->add_subcommand(lock ? "lock" : "unlock",
+            lock ? "lock a plate: arrange, center and auto-orient leave it alone"
+                 : "unlock a plate");
+        auto a = std::make_shared<A>();
+        sc->add_option("in", a->in, "input .3mf")->required();
+        sc->add_option("--plate", a->plate, "target plate name")->required();
+        sc->add_option("--output", a->out, "output .3mf (defaults to in-place)");
+        sc->callback([a, mode_out, lock]() {
+            OutputMode mode = (mode_out && *mode_out == OutputMode::Json)
+                              ? OutputMode::Json : OutputMode::Text;
+            const std::string& out = a->out.empty() ? a->in : a->out;
+            run_mutation(mode, a->in, out, [&](ProjectState& s) {
+                plate_set_locked(s, a->plate, lock);
+                return (lock ? "plate locked: " : "plate unlocked: ") + a->plate;
+            });
+        });
+    }
 
     // --- plate center -------------------------------------------------
     {

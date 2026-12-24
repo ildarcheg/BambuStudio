@@ -38,6 +38,8 @@ void emit_error(OutputMode mode, const std::string& code, const std::string& mes
 //     (to_line is responsible for its own trailing newline so callers can
 //     control formatting.)
 //
+// <extra>, if an object, adds its keys to the JSON `data` (text: ignored).
+//
 // `to_json` signature: `nlohmann::json (const Row&)`
 // `to_line` signature: `std::string (size_t index, const Row&)`
 //
@@ -50,7 +52,8 @@ void emit_list_response(OutputMode mode,
                         const std::string& items_key,
                         const std::vector<Row>& rows,
                         ToJson&& to_json,
-                        ToLine&& to_line)
+                        ToLine&& to_line,
+                        const nlohmann::json& extra = nullptr)
 {
     if (mode == OutputMode::Json) {
         nlohmann::json data;
@@ -58,6 +61,7 @@ void emit_list_response(OutputMode mode,
         data[items_key] = nlohmann::json::array();
         for (const auto& row : rows)
             data[items_key].push_back(to_json(row));
+        if (extra.is_object()) data.update(extra);
         emit_ok(mode, "ok", message, data);
     } else {
         std::ostringstream m;
