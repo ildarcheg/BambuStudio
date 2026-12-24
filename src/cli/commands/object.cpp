@@ -11,7 +11,6 @@
 #include <cmath>
 #include <cstdlib>
 #include <memory>
-#include <numeric>
 #include <optional>
 #include <sstream>
 #include <typeindex>
@@ -259,9 +258,7 @@ void register_object_subcommands(CLI::App& app, OutputMode* mode_out) {
                                 a->filament, tf_ptr, a->count, &ref);
             const std::string message = "object added: " + ref.object_name + " -> " + out;
             if (!taper) return MutationOutput{message, nullptr};
-            std::vector<int> added(state.model.objects.size() - static_cast<size_t>(first));
-            std::iota(added.begin(), added.end(), first);
-            return with_tapers(message, taper_objects(state, added, *taper));
+            return with_tapers(message, taper_added_objects(state, first, *taper));
         });
     });
 

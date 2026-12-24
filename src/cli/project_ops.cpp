@@ -558,6 +558,23 @@ std::vector<TaperReport> taper_objects(ProjectState& state, const std::vector<in
     return reports;
 }
 
+std::vector<TaperReport> taper_added_objects(ProjectState& state, int first, const TaperParams& p) {
+    check_taper_values(p);
+    std::vector<int> added;
+    for (int i = first; i < static_cast<int>(state.model.objects.size()); ++i) {
+        const Slic3r::ModelObject& object = *state.model.objects[static_cast<size_t>(i)];
+        if (!rests_on_bed(object)) {
+            const double bottom = object.get_min_z();
+            throw InvalidStateError(
+                "object '" + object.name + "' would not rest on the bed: its lowest point would be at z " +
+                format_z(bottom) + ". Add it without the slope, run plate drop-to-bed, then object set-taper; "
+                "or place it at z " + format_z(object.instances.front()->get_offset(Slic3r::Z) - bottom));
+        }
+        added.push_back(i);
+    }
+    return taper_objects(state, added, p);
+}
+
 std::vector<TaperReport> set_object_taper(ProjectState& state, const std::string& name, const TaperParams& p) {
     return taper_objects(state, objects_named(state, name), p);
 }
@@ -594,7 +611,8 @@ std::vector<std::string> layer_height_notes(const std::vector<LayerHeightFacts>&
             const auto now = layer_height_facts(*object, state.project_config);
             if (!now || now->heights != was.heights) continue;
             if (const auto conflict = layer_heights_conflict(was, *now))
-                out.push_back("object '" + object->name + "': " + *conflict + "; run object set-taper again");
+                out.push_back("object '" + object->name + "': " + *conflict +
+                              (now->applies ? "; run object set-taper again" : ""));   // it would refuse too
         }
     }
     return out;

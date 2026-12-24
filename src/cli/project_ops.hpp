@@ -111,6 +111,10 @@ std::vector<ListedObject> list_objects(const ProjectState& state,
 std::vector<TaperReport> taper_objects(ProjectState& state, const std::vector<int>& object_indices,
                                        const TaperParams& p);
 
+// The same for objects just added, from index <first> to the last one. If they
+// don't rest on the bed, the error says how to add them: they aren't saved.
+std::vector<TaperReport> taper_added_objects(ProjectState& state, int first, const TaperParams& p);
+
 // The same for every object with that name. Exit 6 if there is none.
 std::vector<TaperReport> set_object_taper(ProjectState& state, const std::string& name, const TaperParams& p);
 

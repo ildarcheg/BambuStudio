@@ -186,6 +186,8 @@ TEST_CASE("taper: refused values", "[unit][taper]") {
     refused(object(30), params(20.05, 20.15, 0.002), "thinner");
     refused(object(30), params(20.05, 20.15, 0.002), "20.2");
     refused(object(29.85), params(29.7, {}, 0.002), "thinner");        // the only thinner layer isn't printed
+    refused(object(30), params(29.95), "thinner");                     // the start moves up to the top: no step helps
+    refused(object(30), params(29.95), "z 30");
 
     CHECK_THROWS_WITH(check_taper_values(params(20, {}, 0.)), Contains("0.0001"));
     CHECK_NOTHROW(check_taper_values(params(20, 5, 0.002, 3)));        // needs an object to judge

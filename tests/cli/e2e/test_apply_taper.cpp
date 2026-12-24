@@ -89,6 +89,17 @@ TEST_CASE("project apply: tapers", "[e2e][taper]") {
                        Contains("\r\nstep 1: taper: 172 layers; 0.2 mm up to z 20, "));
         }
     }
+    SECTION("the numbers are those of the final project") {
+        const json steps = {add_box({{"taper", {{"from", 20}, {"to", 24}, {"step", 0.002}}}}), config("precise_z_height", "1")};
+        const Apply a = run_manifest(input, steps);
+        INFO(a.run.stderr_text);
+        REQUIRE(a.run.exit_code == 0);
+        const json tower = a.reply()["data"]["tapers"][0];
+        CHECK(tower["end_height"] == 0.1432);   // the last five layers are stretched
+        CHECK(tower["top"] == 30.0);
+        CHECK(tower["to"] == 24.048);
+        CHECK(tower["layers"] == 162);
+    }
     SECTION("no slope, no key") {
         const Apply a = run_manifest(input, json::array({add_box()}));
         REQUIRE(a.run.exit_code == 0);
@@ -107,7 +118,7 @@ TEST_CASE("project apply: tapers", "[e2e][taper]") {
         CHECK(run_manifest(input, {add_box(on_bed_later), drop, set}).run.exit_code == 0);
         json early = on_bed_later;
         early["taper"] = FROM_20;
-        refused(run_manifest(input, {add_box(early), drop}), 1, "object.add", "drop-to-bed");
+        refused(run_manifest(input, {add_box(early), drop}), 1, "object.add", "Add it without the slope, run plate drop-to-bed");
     }
     SECTION("a later step that spoils the slope") {
         const json steps = {add_box({{"taper", FROM_20}}), config("layer_height", "0.16")};

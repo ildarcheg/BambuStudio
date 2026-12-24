@@ -96,7 +96,8 @@ private:
 // Post-loop re-check of the slopes this manifest set (ProjectState::set_tapers),
 // after recheck_added_pauses. An entry whose object or heights are gone is
 // dropped. The first one, in step order, whose object, layer height, first
-// layer height or limits changed since throws TaperRecheckError. Layer heights
+// layer height or limits changed since throws TaperRecheckError. The others get
+// the report the final project gives. Layer heights
 // that were in the input project only give a note (layer_height_notes).
 void recheck_tapers(ProjectState& state);
 

@@ -150,11 +150,13 @@ TaperPlan plan_taper(const TaperGeometry& g, const TaperParams& p) {
         while (height > min + H_TOL && z < to - Z_TOL) add(std::max(min, height - *p.step));
     } else {
         const std::optional<Slope> slope = fit_slope(to - out.start, h0, min);
-        if (!slope)
+        if (!slope && out.start < to - Z_TOL)
             refuse("no even slope fits between z " + format_z(out.start) + ", where a layer ends, and z " +
                    format_z(to) + "; start lower, end elsewhere, or use --taper-step");
-        out.step = slope->step;
-        for (double layer : slope->layers) add(layer);
+        if (slope) {
+            out.step = slope->step;
+            for (double layer : slope->layers) add(layer);
+        }
     }
     out.end = z;
     if (!thinner)
@@ -197,11 +199,13 @@ std::optional<std::string> layer_heights_conflict(const LayerHeightFacts& before
     const TaperGeometry& a = before.geometry;
     const TaperGeometry& b = now.geometry;
     const auto differ = [](double x, double y, double tolerance) { return std::abs(x - y) > tolerance; };
-    if (now.applies != true) {
+    if (!now.applies)
+        return "the CLI can't tell whether Bambu Studio will use its layer heights while multi_nozzle_diameter_mode is on";
+    if (!*now.applies) {
         const char* why = "the printer's layer height limits changed";
-        if (!now.applies) why = "multi_nozzle_diameter_mode is on";
-        else if (differ(a.slicer_height, b.slicer_height, MOVED)) why = "the object's height changed";
+        if (differ(a.slicer_height, b.slicer_height, MOVED)) why = "the object's height changed";
         else if (differ(a.first_layer, b.first_layer, H_TOL)) why = "the first layer height changed";
+        else if (differ(a.layer_height, b.layer_height, H_TOL)) why = "its layer height changed";
         return "Bambu Studio will ignore its layer heights (" + std::string(why) + ")";
     }
     if (differ(a.layer_height, b.layer_height, H_TOL)) return "its layer heights still use the old layer height";
@@ -209,6 +213,17 @@ std::optional<std::string> layer_heights_conflict(const LayerHeightFacts& before
         return "its layer heights were made for another object height";
     if (differ(a.min_height, b.min_height, H_TOL)) return "its layer heights were made for another minimum layer height";
     return std::nullopt;
+}
+
+bool rests_on_bed(const Slic3r::ModelObject& object) { return std::abs(object.get_min_z()) <= MOVED; }
+
+void update_report(SetTaper& t, const Slic3r::ModelObject& object, const Slic3r::DynamicPrintConfig& project) {
+    const PrintedLayers printed =
+        printed_layers(object, project, slicing_parameters(object, project), t.facts.heights);
+    t.report.layers     = printed.count;
+    t.report.end_height = printed.last_height;
+    t.report.top        = printed.top;
+    t.report.to         = std::min(t.planned_end, printed.top);   // the last thinner layer may not be printed
 }
 
 SetTaper make_taper(const Slic3r::ModelObject& object, const Slic3r::DynamicPrintConfig& project,
@@ -219,8 +234,8 @@ SetTaper make_taper(const Slic3r::ModelObject& object, const Slic3r::DynamicPrin
         throw InvalidStateError("a slope can't be set while multi_nozzle_diameter_mode is on");
     const Slic3r::SlicingParameters sp = slicing_parameters(object, project);
     if (sp.has_raft()) throw InvalidStateError(who + "is printed on a raft; a slope can't be set");
-    if (const double bottom = object.get_min_z(); std::abs(bottom) > MOVED)
-        throw InvalidStateError(who + "doesn't rest on the bed: its lowest point is at z " + format_z(bottom) +
+    if (!rests_on_bed(object))
+        throw InvalidStateError(who + "doesn't rest on the bed: its lowest point is at z " + format_z(object.get_min_z()) +
                                 ". Run plate drop-to-bed, then object set-taper");
     const TaperGeometry g = geometry_of(object, sp);
     if (g.layer_height <= g.min_height + H_TOL)
@@ -235,7 +250,6 @@ SetTaper make_taper(const Slic3r::ModelObject& object, const Slic3r::DynamicPrin
                                        : "(it doesn't fit the project's settings)"));
     }
 
-    const PrintedLayers printed = printed_layers(object, project, sp, plan.profile);
     SetTaper out;
     out.facts.object_id     = object.id().id;
     out.facts.name          = object.name;
@@ -244,12 +258,10 @@ SetTaper make_taper(const Slic3r::ModelObject& object, const Slic3r::DynamicPrin
     out.facts.applies       = true;
     out.report.name         = object.name;
     out.report.from         = plan.start;
-    out.report.to           = std::min(plan.end, printed.top);   // the last thinner layer may not be printed
     out.report.layer_height = g.layer_height;
-    out.report.end_height   = printed.last_height;
     out.report.step         = plan.step;
-    out.report.top          = printed.top;
-    out.report.layers       = printed.count;
+    out.planned_end         = plan.end;
+    update_report(out, object, project);
     return out;
 }
 

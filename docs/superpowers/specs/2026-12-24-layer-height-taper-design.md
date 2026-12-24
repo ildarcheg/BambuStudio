@@ -211,8 +211,9 @@ half sunk until `plate drop-to-bed`. That step changes the object's height above
 the bed, and the slope is then lost. So a slope is refused unless the object
 rests on the bed: `ModelObject::get_min_z()` (model parts only, all instances)
 within 0.001 mm of 0. Don't use `bounding_box()` here; for a tilted object its
-bottom is below the real one. The message gives the way out: add the object, run
-`plate drop-to-bed`, then `object set-taper`. Automatic placement always rests
+bottom is below the real one. The message gives the way out: add the object
+without the slope, run `plate drop-to-bed`, then `object set-taper`, or place it
+at the z where it rests, which the message names. Automatic placement always rests
 on the bed, and `plate arrange` and `plate center` don't change heights.
 
 **A fix this needs.** Today `plate drop-to-bed` and both `auto-orient` commands

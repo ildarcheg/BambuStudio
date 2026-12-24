@@ -959,9 +959,10 @@ had are replaced, with a note.
   - 6: object not found.
   - 1: a value out of range (the message has the range); no even slope fits the
     length; or no printed layer would get thinner.
-  - 7: the object doesn't rest on the bed (run `plate drop-to-bed` first); it
-    has a raft; `multi_nozzle_diameter_mode` is on; its layer height is already
-    the printer's minimum; or Bambu Studio would ignore the heights, for example
+  - 7: the object doesn't rest on the bed (run `plate drop-to-bed` first; for
+    `object add`, add it without the slope before that); it has a raft;
+    `multi_nozzle_diameter_mode` is on; its layer height is already the
+    printer's minimum; or Bambu Studio would ignore the heights, for example
     because the first layer height is outside the nozzle's limits.
 
 #### Keeping a slope

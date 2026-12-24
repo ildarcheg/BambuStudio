@@ -313,6 +313,13 @@ TEST_CASE("notes when layer heights stop fitting", "[unit][taper]") {
             one_note([&] { set_object_filament(state, "tower", 3); }, "tower",
                      "Bambu Studio will ignore its layer heights (the printer's layer height limits changed)");
         }
+        SECTION("a layer height above the printer's maximum, lowered") {
+            set_project(state, "layer_height", "0.3");
+            set_object_taper(state, "tower", from(20));
+            state.set_tapers.clear();
+            one_note([&] { set_project(state, "layer_height", "0.2"); }, "tower",
+                     "Bambu Studio will ignore its layer heights (its layer height changed)");
+        }
         SECTION("settings and moves") {
             set_object_taper(state, "tower", from(20));
             state.set_tapers.clear();
@@ -332,9 +339,11 @@ TEST_CASE("notes when layer heights stop fitting", "[unit][taper]") {
                 one_note([&] { set_project(state, "min_layer_height", "0.06"); }, "tower",
                          "made for another minimum layer height");
             }
-            SECTION("several nozzle diameters") {
-                one_note([&] { set_project(state, "multi_nozzle_diameter_mode", "1"); }, "tower",
-                         "(multi_nozzle_diameter_mode is on)");
+            SECTION("several nozzle diameters: nothing to advise, set-taper refuses too") {
+                const auto notes = notes_after([&] { set_project(state, "multi_nozzle_diameter_mode", "1"); });
+                CHECK(notes == std::vector<std::string>{
+                                   "object 'tower': the CLI can't tell whether Bambu Studio will use its layer heights "
+                                   "while multi_nozzle_diameter_mode is on"});
             }
             SECTION("heights that didn't apply before either") {
                 Slic3r::ModelInstance* inst = tower->instances.front();

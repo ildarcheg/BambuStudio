@@ -143,6 +143,10 @@ TEST_CASE("recheck_tapers", "[unit][taper][project_apply]") {
             run(state, 2, config("layer_height", "0.16"));
             fails(1, "object.add", "old layer height");
         }
+        SECTION("several nozzle diameters") {
+            run(state, 2, config("multi_nozzle_diameter_mode", "1"));
+            fails(1, "object.add", "the CLI can't tell whether Bambu Studio will use its layer heights");
+        }
     }
     SECTION("the earliest step is reported") {
         run(state, 1, add_box(FROM_20));

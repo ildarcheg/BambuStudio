@@ -24,7 +24,6 @@
 #include <cstdlib>
 #include <fstream>
 #include <memory>
-#include <numeric>
 #include <optional>
 #include <sstream>
 #include <string>
@@ -384,9 +383,11 @@ void recheck_tapers(ProjectState& state)
         if (!now) continue;                                         // heights removed
         if (const auto conflict = layer_heights_conflict(t.facts, *now))
             throw TaperRecheckError("object '" + (*it)->name + "': " + *conflict +
-                                        "; set the slope after the step that changes this (re-checked after the last step)",
+                                        (now->applies ? "; set the slope after the step that changes this" : "") +
+                                        " (re-checked after the last step)",
                                     t.step_index, t.op);
         kept.push_back(t);
+        update_report(kept.back(), **it, state.project_config);     // a later precise_z_height changes the numbers
     }
     state.set_tapers = std::move(kept);
 }
@@ -593,7 +594,7 @@ HandlerRegistry::HandlerRegistry()
         std::optional<TaperParams> taper;
         if (step.contains("taper")) taper = parse_taper(step);
 
-        const std::size_t first = s.model.objects.size();
+        const int first = static_cast<int>(s.model.objects.size());
         add_object_to_plate(s,
                             step["plate"].get<std::string>(),
                             stl_p.string(),
@@ -602,11 +603,7 @@ HandlerRegistry::HandlerRegistry()
                             tf_ptr,
                             count,
                             nullptr);
-        if (taper) {
-            std::vector<int> added(s.model.objects.size() - first);
-            std::iota(added.begin(), added.end(), static_cast<int>(first));
-            taper_objects(s, added, *taper);
-        }
+        if (taper) taper_added_objects(s, first, *taper);
     };
 
     m_handlers["object.set-taper"].fn = [](ProjectState& s, const json& step) {

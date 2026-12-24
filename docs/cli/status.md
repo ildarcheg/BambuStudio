@@ -2564,8 +2564,17 @@ merged, pushed or installed. Design and plan:
 - **Fixed:** `plate drop-to-bed` and both `auto-orient` commands counted
   modifiers and support blockers, so a part with one below it was lifted off the
   bed. They also left the object's cached bounding box as it was.
-- **Tests (Windows):** no `LNK4088`; **748 cases / 16065 assertions, all
+- **Tests (Windows):** no `LNK4088`; **749 cases / 16097 assertions, all
   green** (721 / 9123 before).
+- **Review** by a fresh agent: nothing critical, 9 findings, all reproduced. Five
+  are fixed, each with a test that failed first: the bed error's advice didn't
+  work after a refused `object add`; `project apply` reported old numbers when
+  `precise_z_height` came after the slope; the note for
+  `multi_nozzle_diameter_mode` claimed too much; a slope starting at the top got
+  advice that didn't help; one note named the wrong reason. Left as they are:
+  a raft added after a slope isn't refused (Bambu Studio keeps the slope on it;
+  sliced), the `taper:` line reads oddly for a slope of one or two layers, notes
+  repeat for each copy, two small code points.
 - **Sliced with Bambu Studio 02.09.02.65,** no window, no warnings:
 
   | File | Reported | In the G-code |

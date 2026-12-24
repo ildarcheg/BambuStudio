@@ -153,7 +153,20 @@ TEST_CASE("taper: errors write nothing", "[e2e][taper]") {
     fails(1, with(set, {"--taper-from", "20", "--taper-min", "0.05"}), "0.08");
     fails(6, {"object", "set-taper", file, "--name", "nobody", "--taper-from", "20"}, "nobody");
     fails(6, {"object", "remove-taper", file, "--name", "nobody"}, "nobody");
-    fails(7, add(file, {"--translate", "80,128", "--taper-from", "20"}), "drop-to-bed");
+    fails(7, add(file, {"--translate", "80,128", "--taper-from", "20"}),
+          "Add it without the slope, run plate drop-to-bed, then object set-taper; or place it at z 15");
+}
+
+TEST_CASE("taper: both ways out of the bed error work", "[e2e][taper]") {
+    const std::string file = project();
+    run_text(add(file, {"--translate", "80,128"}));
+    const auto sunk = spawn_cli({"object", "set-taper", file, "--name", "tower", "--taper-from", "20"});
+    CHECK(sunk.exit_code == 7);
+    CHECK_THAT(sunk.stderr_text, Contains("its lowest point is at z -15. Run plate drop-to-bed, then object set-taper"));
+    run_text({"plate", "drop-to-bed", file, "--plate", PLATE});
+    CHECK_THAT(run_text({"object", "set-taper", file, "--name", "tower", "--taper-from", "20"}), Contains(LINE_172));
+
+    CHECK_THAT(run_text(add(file, {"--translate", "180,128,15", "--taper-from", "20"})), Contains(LINE_172));
 }
 
 TEST_CASE("a command that loses a slope says so", "[e2e][taper]") {

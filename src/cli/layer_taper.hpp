@@ -87,9 +87,17 @@ struct TaperReport {
 struct SetTaper {
     LayerHeightFacts facts;
     TaperReport      report;
+    double           planned_end = 0.;   // where thinning ends by the rules; report.to when that layer is printed
     int              step_index = 0;     // project apply: the 1-based step, stamped by run_apply (0 until then)
     std::string      op;                 // project apply: that step's op
 };
+
+// Does the lowest point of the object's model parts lie on the bed?
+bool rests_on_bed(const Slic3r::ModelObject& object);
+
+// Fill in what the slicer makes of t.facts.heights under <project>'s settings:
+// layers, end_height, top and to.
+void update_report(SetTaper& t, const Slic3r::ModelObject& object, const Slic3r::DynamicPrintConfig& project);
 
 // Work out the slope for <object> and check that the slicer will use it.
 // Changes nothing: facts.heights is what to store. Throws InvalidStateError
