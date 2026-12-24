@@ -36,6 +36,7 @@ set(BAMBU_CLI_CORE_SOURCES
     invariant_guard.cpp
     json_output.cpp
     custom_gcode_text.cpp
+    layer_taper.cpp
     plate_pictures.cpp
     project_ops.cpp
     project_tab_ops.cpp
