@@ -124,9 +124,8 @@ macOS: pin `SDKROOT` to `MacOSX26.5.sdk` and configure with
 `-DCMAKE_POLICY_VERSION_MINIMUM=3.5`; the recipe is in
 `docs/cli/build.md`.
 
-Last green (2026-12-24): 716 cases / 9087 assertions on Windows (0.6.0), 718 /
-9020 on the Mac (0.6.1, not built on Windows yet). For 0.6.0 the Mac had 712 /
-8980; the difference is the `_WIN32`-only tests.
+Last green (0.6.1, 2026-12-24): 721 cases / 9123 assertions on Windows, 718 /
+9020 on the Mac; the difference is the tests for one system only.
 Nearly all of the run time is one test, `plate_arrange: too-many-objects`;
 the rest can run beside it in parallel processes, each with its own `TEMP`.
 
@@ -144,10 +143,11 @@ or point anything at the raw build output.
   is a plain `--prefix` target of the command above and was (re)created
   on 2026-08-24 — it did not survive the Windows reinstall. Re-run the
   install after any rebuild that the consumer should pick up; there is
-  no automatic sync. **Since 2026-12-24 it holds `bambu-cli 0.6.0`**
+  no automatic sync. **Since 2026-12-24 it holds `bambu-cli 0.6.1`**
   (editable texts, plate lock, no abort at exit), the `v02.09.02.62` build
   from `build_v20902`; `add-text` was signed off the same day.
-  Earlier versions are kept for rollback: 0.5.1 in
+  Earlier versions are kept for rollback: 0.6.0 in
+  `C:\Users\ildar\Documents\bambu-cli-bin.0.6.0`, 0.5.1 in
   `C:\Users\ildar\Documents\bambu-cli-bin.0.5.1`, 0.5.0 in
   `C:\Users\ildar\Documents\bambu-cli-bin.0.5.0`, 0.4.0 in
   `C:\Users\ildar\Documents\bambu-cli-bin.0.4.0`, 0.3.0 in

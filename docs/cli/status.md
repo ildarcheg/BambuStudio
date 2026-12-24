@@ -2529,3 +2529,18 @@ all green**. `~/Documents/bambu-cli-bin` (0.6.0) copied to
 the 0.6.0 `add-text` command gives the same data as before, `add-text` with
 `Helvetica.ttc` works, `plate lock` exits 0 and `plate arrange` then 7, and
 successful commands leave no folder. Windows still has 0.6.0.
+
+### `bambu-cli 0.6.1` built and installed on Windows (2026-12-24)
+
+At the user's request. `master` fast-forwarded from `06a697fec` to `7e9361a13`.
+Build in `build_v20902`: exit 0, no `LNK4088`. Full suite: **721 cases / 9123
+assertions, all green**, as the Mac entry predicted.
+
+- `add-text --dry-run` with 0.6.0 and 0.6.1 on all 151 font files in
+  `C:\Windows\Fonts` (`--font-file`) and 10 names (`--font`): the same output and
+  exit code every time.
+- `bambu-cli-bin` (0.6.0) copied to
+  `C:\Users\ildar\Documents\bambu-cli-bin.0.6.0`, then the component install: 13
+  files, prints `bambu-cli 0.6.1`, the same binary as the tested one. Smoke of
+  the installed copy: `object add`, `add-text` by name and by file, `object
+  list`, `plate lock`; `plate arrange` then exits 7.
