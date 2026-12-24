@@ -2605,3 +2605,29 @@ assertions, all green**.
   lock`; `plate arrange` then exits 7.
 - Still open: `manual-test.md` Step 29 checks A to C in Bambu Studio's window, a
   real print, and the build and install on macOS, which has 0.6.1.
+
+### `bambu-cli 0.7.0` built and installed on macOS (2026-12-24)
+
+At the user's request. `master` fast-forwarded from `7e9361a13` to `fc9d670a7`
+(10 commits), no local changes. No code change was needed.
+
+- **Build:** `SDKROOT` pinned to `MacOSX26.5.sdk`, the existing `build/arm64`:
+  exit 0, about 3 minutes, deps untouched. No warnings in `src/cli` or
+  `tests/cli`, only the known upstream and `ld` ones.
+- **Tests:** in three processes at once, each with its own `TMPDIR`: **746 cases
+  / 15994 assertions, all green**, in 43 seconds. Windows has 3 cases and 103
+  assertions more, the same gap as for 0.6.1; no test for one system only was
+  added since.
+- **Install:** `~/Documents/bambu-cli-bin` (0.6.1) copied to
+  `~/Documents/bambu-cli-bin.0.6.1`, then the component install: exit 0, prints
+  `bambu-cli 0.7.0`, same UUID as the tested build, only system libraries.
+- **Slope, with the installed copy:** a 30 mm box with `--taper-from 20` gives 172
+  layers, top 30, last 0.08 mm; the profile in the saved file has 344 pairs and
+  ends at z 30. With `--taper-to 24 --taper-step 0.002` 162 layers, last 0.154;
+  the tilted cone of `manual-test.md` Step 29 179 layers up to z 30.9808. All as
+  on Windows.
+- **Smoke:** `object list`, `remove-taper`, the note after a first layer change,
+  `add-text` (same numbers as before, and with `Helvetica.ttc`), `plate lock`
+  and both sequences of `build.md` exit 0; `plate arrange` on the locked plate
+  exits 7 and leaves the file as it was. Successful commands leave no folder.
+- **Not done on the Mac:** nothing was opened or sliced in Bambu Studio.

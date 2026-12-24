@@ -58,7 +58,8 @@ auto memory.
 - **`bambu-cli 0.7.0` layer height taper (2026-12-24): not signed off.**
   `manual-test.md` Step 29 checks A to C (the Variable Layer Height panel shows
   the slope, edits it, keeps it on save) have not been run, and nothing was
-  printed. Slicing without the window was checked. Not built on macOS yet.
+  printed. Slicing without the window was checked, on Windows. Built, tested and
+  installed on macOS on 2026-12-24.
 
 - **`bambu-cli 0.5.0` plate pictures and Designer: signed off 2026-12-18.**
   Both checks of `manual-test.md` Step 27 passed in Bambu Studio on the Mac,
