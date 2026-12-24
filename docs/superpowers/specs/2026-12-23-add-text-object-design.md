@@ -258,8 +258,8 @@ Eigen's `computeRotationScaling`.
      owner in 2.9.2.65, with the `DesignerUserId` blanked. A fresh one made by
      hand would risk the mirror trap.
    - `one_line.3mf` and `two_lines.3mf`: "John & Mary", upright, defaults.
-   - `styled.3mf`: two lines, left and top aligned, both gaps set, bold and
-     italic.
+   - `styled.3mf`: two lines, left aligned, both gaps set, bold and italic.
+     (Not top aligned: the panel has no vertical alignment.)
 
    The owner makes the last three. The layout code can be written before they
    arrive, but the options they cover don't ship until they match. They use

@@ -906,24 +906,26 @@ shorter one. Save, close, open again. The text stays centred on the same point,
 mirrored, turned 45°, on the bed, in the same font and size.
 `object list` on the saved file still says `size=10.83`.
 
-[ ] open-and-verify in Bambu Studio
+[ ] open-and-verify in Bambu Studio -- reported OK 2026-12-24; save and reopen
+not confirmed (the file on disk is unchanged)
 
 **[BS check] B (drag and turn).** In the same file, close the panel, drag the
 letters a little, double-click them and type again. Then set Angle to 30 and
 back to 45. They stay mirrored and keep their size.
 
-[ ] open-and-verify in Bambu Studio
+[x] open-and-verify in Bambu Studio -- reported OK 2026-12-24, on Windows
 
 **[BS check] C (two lines).** The same as A with `two-lines.3mf`, typing two
 lines of different length.
 
-[ ] open-and-verify in Bambu Studio
+[ ] open-and-verify in Bambu Studio -- reported OK 2026-12-24; save and reopen
+not confirmed (the file on disk is unchanged)
 
 **[BS check] D (bold).** Open `bold.3mf` and retype it. Note whether the
 letters stay bold. If they turn thin, that is the known reset (reference,
 "object add-text"), not a new fault; record which font the tool had used last.
 
-[ ] open-and-verify in Bambu Studio
+[x] open-and-verify in Bambu Studio -- reported OK 2026-12-24, on Windows
 
 ---
 

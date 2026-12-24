@@ -2366,3 +2366,17 @@ At the user's request, from the branch `fix/exit-abort` (which contains
   some entries, which also differs between runs of 0.5.1.
 - None of the 426 `abox` project files checked has a locked plate, so the new
   refusal doesn't affect them.
+
+### `add-text` options checked against the Text panel (Windows, 2026-12-24)
+
+At the user's request: every setting above "Advanced settings" in Bambu
+Studio 2.9.2's Text panel (text, font, size, bold, italic, text gap, line gap,
+alignment) has an option in the installed 0.6.0. Each one, run alone on a
+two-line text, changed only its own stored setting (`--bold` and `--italic`
+also set the boldness and skew their buttons set), and the size of the letters
+followed. All together, the command and the manifest op store the same settings
+and the same letters. No code change.
+
+The user reported manual test step 28 as OK. Save and reopen are not confirmed:
+the test files on disk are unchanged. The comparison with files made in the
+panel is still open (`open-items.md`).
