@@ -1,8 +1,9 @@
 # bambu-cli command reference
 
 Every command, option, output and exit code of `bambu-cli`, for any project
-that uses it. This page describes `bambu-cli 0.6.0`. `object add-text`, the
-plate lock and their manifest ops were checked against that binary on
+that uses it. This page describes `bambu-cli 0.6.1`, whose only change is that
+`--font-file` takes fonts with Macintosh names only. `object add-text`, the
+plate lock and their manifest ops were checked against 0.6.0 on
 2026-12-23; `--designer-id` was
 checked against that binary on 2026-12-18; `set-thumbnail`, the plate picture
 rules and `--designer` against 0.5.0 on the same day; the custom G-code commands (`add-gcode`, `remove-gcode`, the
@@ -786,7 +787,8 @@ place, in the same size, turned and mirrored the same way.
 - `--font`: an installed font, by the name Bambu Studio lists. Windows only; on
   macOS use `--font-file`.
 - `--font-file`: a `.ttf`, `.otf` or `.ttc` file. Its regular style only: the
-  tool would replace bold or italic letters by regular ones.
+  tool would replace bold or italic letters by regular ones. Fonts that have
+  only the old Macintosh names, such as macOS's Helvetica and Menlo, need 0.6.1.
 - Nothing is replaced silently. A font that isn't installed, and a character
   the font can't draw (named as `U+XXXX`), are exit 4. That includes tabs,
   no-break spaces and emoji.

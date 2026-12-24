@@ -2507,3 +2507,15 @@ deployed; the version still says 0.6.0.
   Dingbats, Hebrew and Tibetan fonts, and others) and Bradley Hand is bold. For
   all 37 the stored name is the one macOS lists, and macOS finds the same file
   by it. The results of all other fonts are unchanged.
+
+### Merged as `bambu-cli 0.6.1` and pushed (2026-12-24)
+
+At the user's request. The version is now 0.6.1, so that it can't be taken for
+the 0.6.0 installed on both machines. Full suite on the 0.6.1 build (macOS):
+**718 cases / 9020 assertions, all green**; `add-text` with
+`/System/Library/Fonts/Helvetica.ttc` stores the font as "Helvetica". `master`
+went forward without a merge commit and was pushed to `origin` as a normal, not
+forced, push.
+
+Still to do: build and test 0.6.1 on Windows (expect 721 / 9123), and install it
+on both machines, which still have 0.6.0.

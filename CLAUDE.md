@@ -125,8 +125,8 @@ macOS: pin `SDKROOT` to `MacOSX26.5.sdk` and configure with
 `docs/cli/build.md`.
 
 Last green (2026-12-24): 716 cases / 9087 assertions on Windows (0.6.0), 718 /
-9020 on the Mac (0.6.0 plus the Macintosh font names, not built on Windows yet).
-The Mac had 712 / 8980 for 0.6.0; the difference is the `_WIN32`-only tests.
+9020 on the Mac (0.6.1, not built on Windows yet). For 0.6.0 the Mac had 712 /
+8980; the difference is the `_WIN32`-only tests.
 Nearly all of the run time is one test, `plate_arrange: too-many-objects`;
 the rest can run beside it in parallel processes, each with its own `TEMP`.
 

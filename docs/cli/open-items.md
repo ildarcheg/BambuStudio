@@ -96,8 +96,8 @@ Signed off on Windows on 2026-12-24 (manual test step 28). Left:
 - `--font` by name on macOS needs a CoreText lookup. Until then it exits 4 and
   points to `--font-file`, which works there (checked 2026-12-24).
 - **Fonts with Macintosh names only** (Helvetica, Menlo, Futura ...) work with
-  `--font-file` since the branch `feat/mac-font-names` (2026-12-24). Windows has
-  not built it yet. Six of macOS's 370 own font files stay "not usable", because
+  `--font-file` since 0.6.1 (2026-12-24). Windows has not built 0.6.1 yet, and
+  it is not installed on either machine. Six of macOS's 370 own font files stay "not usable", because
   libslic3r can't use them: Webdings, three Wingdings, `SFIndia.ttc`,
   `NISC18030.ttf`.
 - **18 of macOS's own font files get a face name that macOS doesn't list**, for
