@@ -96,9 +96,35 @@ struct ListedObject {
     std::string object_name;
     int         extruder;
     std::optional<ListedText> text;   // set for a text object
+    std::optional<ListedLayerHeights> layer_heights;   // set for an object with variable layer heights
 };
 std::vector<ListedObject> list_objects(const ProjectState& state,
                                        const std::string& only_plate = {});
+
+// ---- Layer height taper (layer_taper.hpp) ---------------------------------
+
+// Put a slope on each of the objects, all or none. Replaces the variable layer
+// heights they had. Records the slopes in state.set_tapers and what the user
+// should know in state.notes.
+// Error codes: 1 (a value that doesn't fit), 7 (an object or project that
+// doesn't allow a slope).
+std::vector<TaperReport> taper_objects(ProjectState& state, const std::vector<int>& object_indices,
+                                       const TaperParams& p);
+
+// The same for every object with that name. Exit 6 if there is none.
+std::vector<TaperReport> set_object_taper(ProjectState& state, const std::string& name, const TaperParams& p);
+
+// Clear the variable layer heights of every object with that name, also ones
+// made in Bambu Studio. Returns how many objects had any. Exit 6 if no object
+// has that name.
+int remove_object_taper(ProjectState& state, const std::string& name);
+
+// The layer heights in the project that the slicer would use now.
+std::vector<LayerHeightFacts> snapshot_layer_heights(const ProjectState& state);
+
+// One note for each object of the snapshot whose layer heights no longer fit.
+// Objects that are gone, or whose heights were set or removed since, don't count.
+std::vector<std::string> layer_height_notes(const std::vector<LayerHeightFacts>& before, const ProjectState& state);
 
 // ---- M9: object remove + object set-filament ------------------------------
 

@@ -4,6 +4,8 @@
 #include "libslic3r/PrintConfig.hpp"
 #include "libslic3r/Format/bbs_3mf.hpp"
 
+#include "layer_taper.hpp"
+
 #include <array>
 #include <cstddef>
 #include <map>
@@ -50,7 +52,8 @@ struct ProjectState {
     Slic3r::DynamicPrintConfig    project_config;
     Slic3r::PlateDataPtrs         plate_data;   // raw pointers; owned (released in dtor)
     std::vector<AddedPause>       added_pauses; // project apply only; see AddedPause
-    std::vector<std::string>      notes;        // project apply only: things its steps want the user to know
+    std::vector<SetTaper>         set_tapers;   // the slopes this run set, one per object; see SetTaper
+    std::vector<std::string>      notes;        // things the user should know; shown with the result
     // Per plate, what its current pictures show. No entry: a plate added by
     // this process. remove_plate erases a plate's entry before freeing it,
     // so a key never aliases a new plate.

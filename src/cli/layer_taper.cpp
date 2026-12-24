@@ -1,6 +1,12 @@
 #include "layer_taper.hpp"
 
+#include "exceptions.hpp"
 #include "project_ops.hpp"   // format_z
+
+#include "libslic3r/Model.hpp"
+#include "libslic3r/Print.hpp"
+#include "libslic3r/PrintConfig.hpp"
+#include "libslic3r/Slicing.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -14,6 +20,10 @@ namespace {
 constexpr double Z_TOL = TAPER_Z_TOLERANCE;
 constexpr double H_TOL = TAPER_HEIGHT_TOLERANCE;
 constexpr double MIN_STEP = 0.0001;
+constexpr double MOVED    = 0.001;   // the slicer's own limit for an object's height
+
+// The 3MF keeps 6 decimals. Rounding here makes the checks see what the file will hold.
+double as_stored(double v) { return std::round(v * 1e6) / 1e6; }
 
 std::string mm(double v) { return format_z(v) + " mm"; }
 
@@ -36,8 +46,55 @@ std::optional<Slope> fit_slope(double length, double h0, double min) {
 }
 
 void append(std::vector<double>& profile, double z, double height) {
-    profile.push_back(z);
-    profile.push_back(height);
+    profile.push_back(as_stored(z));
+    profile.push_back(as_stored(height));
+}
+
+// As the slicer works them out (PrintObject::compute_slicing_parameters),
+// except in multi_nozzle_diameter_mode.
+Slic3r::SlicingParameters slicing_parameters(const Slic3r::ModelObject& object,
+                                             const Slic3r::DynamicPrintConfig& project) {
+    return Slic3r::PrintObject::slicing_parameters(project, object,
+                                                   static_cast<float>(object.bounding_box().max.z()));
+}
+
+TaperGeometry geometry_of(const Slic3r::ModelObject& object, const Slic3r::SlicingParameters& sp) {
+    TaperGeometry g;
+    g.slicer_height = sp.object_print_z_height();
+    g.real_top      = object.get_max_z();
+    g.first_layer   = sp.first_object_layer_height;
+    g.layer_height  = sp.layer_height;
+    g.min_height    = sp.min_layer_height;
+    return g;
+}
+
+// Would the slicer use <heights>? Asks the function it asks itself. That one
+// returns false when it left the list alone, but only for a list it is given:
+// handed an empty one it loads the object's and always returns true.
+bool slicer_keeps(const Slic3r::ModelObject& object, const Slic3r::SlicingParameters& sp,
+                  std::vector<double> heights) {
+    bool reset = false;
+    return !Slic3r::PrintObject::update_layer_height_profile(object, sp, heights, reset);
+}
+
+struct PrintedLayers { int count = 0; double last_height = 0., top = 0.; };
+
+// The layers the slicer makes of <heights>, without those above the real top:
+// they are cut at their middle, come out empty and are dropped.
+PrintedLayers printed_layers(const Slic3r::ModelObject& object, const Slic3r::DynamicPrintConfig& project,
+                             const Slic3r::SlicingParameters& sp, const std::vector<double>& heights) {
+    const Slic3r::ConfigOption* precise = object.config.option("precise_z_height");
+    if (precise == nullptr) precise = project.option("precise_z_height");
+    const std::vector<double> z =
+        Slic3r::generate_object_layers(sp, heights, precise != nullptr && precise->getBool());
+    const double top = object.get_max_z();
+    PrintedLayers out;
+    for (size_t i = 0; i + 1 < z.size() && 0.5 * (z[i] + z[i + 1]) < top; i += 2) {
+        ++out.count;
+        out.last_height = z[i + 1] - z[i];
+        out.top         = z[i + 1];
+    }
+    return out;
 }
 
 } // namespace
@@ -118,8 +175,97 @@ TaperPlan plan_taper(const TaperGeometry& g, const TaperParams& p) {
     }
     // The slicer drops the whole list unless it ends at the slicer height, and
     // layers rarely add up to that. The last height holds from there on.
-    if (bottom >= g.slicer_height) list[list.size() - 2] = g.slicer_height;
+    if (bottom >= g.slicer_height) list[list.size() - 2] = as_stored(g.slicer_height);
     else append(list, g.slicer_height, list.back());
+    return out;
+}
+
+std::optional<LayerHeightFacts> layer_height_facts(const Slic3r::ModelObject& object,
+                                                   const Slic3r::DynamicPrintConfig& project) {
+    if (object.layer_height_profile.empty()) return std::nullopt;
+    const Slic3r::SlicingParameters sp = slicing_parameters(object, project);
+    LayerHeightFacts out;
+    out.object_id = object.id().id;
+    out.name      = object.name;
+    out.heights   = object.layer_height_profile.get();
+    out.geometry  = geometry_of(object, sp);
+    if (!Slic3r::multi_nozzle_diameter_mode_enabled(project)) out.applies = slicer_keeps(object, sp, out.heights);
+    return out;
+}
+
+std::optional<std::string> layer_heights_conflict(const LayerHeightFacts& before, const LayerHeightFacts& now) {
+    const TaperGeometry& a = before.geometry;
+    const TaperGeometry& b = now.geometry;
+    const auto differ = [](double x, double y, double tolerance) { return std::abs(x - y) > tolerance; };
+    if (now.applies != true) {
+        const char* why = "the printer's layer height limits changed";
+        if (!now.applies) why = "multi_nozzle_diameter_mode is on";
+        else if (differ(a.slicer_height, b.slicer_height, MOVED)) why = "the object's height changed";
+        else if (differ(a.first_layer, b.first_layer, H_TOL)) why = "the first layer height changed";
+        return "Bambu Studio will ignore its layer heights (" + std::string(why) + ")";
+    }
+    if (differ(a.layer_height, b.layer_height, H_TOL)) return "its layer heights still use the old layer height";
+    if (differ(a.slicer_height, b.slicer_height, MOVED) || differ(a.real_top, b.real_top, MOVED))
+        return "its layer heights were made for another object height";
+    if (differ(a.min_height, b.min_height, H_TOL)) return "its layer heights were made for another minimum layer height";
+    return std::nullopt;
+}
+
+SetTaper make_taper(const Slic3r::ModelObject& object, const Slic3r::DynamicPrintConfig& project,
+                    const TaperParams& p) {
+    check_taper_values(p);
+    const std::string who = "object '" + object.name + "' ";
+    if (Slic3r::multi_nozzle_diameter_mode_enabled(project))
+        throw InvalidStateError("a slope can't be set while multi_nozzle_diameter_mode is on");
+    const Slic3r::SlicingParameters sp = slicing_parameters(object, project);
+    if (sp.has_raft()) throw InvalidStateError(who + "is printed on a raft; a slope can't be set");
+    if (const double bottom = object.get_min_z(); std::abs(bottom) > MOVED)
+        throw InvalidStateError(who + "doesn't rest on the bed: its lowest point is at z " + format_z(bottom) +
+                                ". Run plate drop-to-bed, then object set-taper");
+    const TaperGeometry g = geometry_of(object, sp);
+    if (g.layer_height <= g.min_height + H_TOL)
+        throw InvalidStateError(who + "already has the printer's minimum layer height, " + mm(g.layer_height));
+
+    const TaperPlan plan = plan_taper(g, p);
+    if (!slicer_keeps(object, sp, plan.profile)) {
+        const bool first = g.first_layer < sp.min_layer_height || g.first_layer > sp.max_layer_height;
+        throw InvalidStateError("Bambu Studio would ignore the slope on " + who +
+                                (first ? "(the first layer height " + format_z(g.first_layer) + " is outside " +
+                                             format_z(sp.min_layer_height) + " to " + format_z(sp.max_layer_height) + ")"
+                                       : "(it doesn't fit the project's settings)"));
+    }
+
+    const PrintedLayers printed = printed_layers(object, project, sp, plan.profile);
+    SetTaper out;
+    out.facts.object_id     = object.id().id;
+    out.facts.name          = object.name;
+    out.facts.heights       = plan.profile;
+    out.facts.geometry      = g;
+    out.facts.applies       = true;
+    out.report.name         = object.name;
+    out.report.from         = plan.start;
+    out.report.to           = plan.end;
+    out.report.layer_height = g.layer_height;
+    out.report.end_height   = printed.last_height;
+    out.report.step         = plan.step;
+    out.report.top          = printed.top;
+    out.report.layers       = printed.count;
+    return out;
+}
+
+std::optional<ListedLayerHeights> listed_layer_heights(const Slic3r::ModelObject& object,
+                                                       const Slic3r::DynamicPrintConfig& project) {
+    const std::optional<LayerHeightFacts> facts = layer_height_facts(object, project);
+    if (!facts || facts->heights.size() < 2) return std::nullopt;
+    ListedLayerHeights out;
+    out.min = out.max = facts->heights[1];
+    for (size_t i = 3; i < facts->heights.size(); i += 2) {
+        out.min = std::min(out.min, facts->heights[i]);
+        out.max = std::max(out.max, facts->heights[i]);
+    }
+    out.applies = facts->applies;
+    if (facts->applies == true)
+        out.layers = printed_layers(object, project, slicing_parameters(object, project), facts->heights).count;
     return out;
 }
 

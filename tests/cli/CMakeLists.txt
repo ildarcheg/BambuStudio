@@ -80,6 +80,7 @@ set(BAMBU_CLI_TEST_SOURCES
     unit/test_apply_add_text.cpp
     unit/test_plate_lock.cpp
     unit/test_layer_taper.cpp
+    unit/test_layer_taper_objects.cpp
     unit/test_project_state_cleanup.cpp
     # Roundtrip tests: in-process load -> mutate -> save -> reload cycles.
     # Ported from OrcaSlicer tests/cli/roundtrip/ as cross-project convergence
@@ -100,6 +101,7 @@ set(BAMBU_CLI_TEST_SOURCES
     roundtrip/test_custom_gcode_layer_save.cpp
     roundtrip/test_plate_pictures.cpp
     roundtrip/test_text_object.cpp
+    roundtrip/test_layer_taper.cpp
 )
 
 # cli_tests links the bambu_cli_core static library (defined in src/cli/

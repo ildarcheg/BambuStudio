@@ -511,7 +511,90 @@ std::vector<ListedObject> list_objects(const ProjectState& state, const std::str
                 const Slic3r::TextInfo& ti = obj->volumes.front()->get_text_info();
                 lo.text = ListedText{ti.m_text, ti.m_font_name, ti.m_font_size};
             }
+            lo.layer_heights = listed_layer_heights(*obj, state.project_config);
             out.push_back(std::move(lo));
+        }
+    }
+    return out;
+}
+
+// ---- Layer height taper ---------------------------------------------------
+
+// Indices of every object with that name (group-by-name). Exit 6 if none.
+static std::vector<int> objects_named(const ProjectState& state, const std::string& name) {
+    std::vector<int> out;
+    for (int i = 0; i < static_cast<int>(state.model.objects.size()); ++i)
+        if (state.model.objects[i] && state.model.objects[i]->name == name) out.push_back(i);
+    if (out.empty()) throw std::out_of_range("object '" + name + "' not found");
+    return out;
+}
+
+static void forget_taper(ProjectState& state, size_t object_id) {
+    auto& set = state.set_tapers;
+    set.erase(std::remove_if(set.begin(), set.end(),
+                             [&](const SetTaper& t) { return t.facts.object_id == object_id; }),
+              set.end());
+}
+
+std::vector<TaperReport> taper_objects(ProjectState& state, const std::vector<int>& object_indices,
+                                       const TaperParams& p) {
+    std::vector<SetTaper> made;
+    for (int i : object_indices)
+        made.push_back(make_taper(*state.model.objects[static_cast<size_t>(i)], state.project_config, p));
+
+    std::vector<TaperReport> reports;
+    for (size_t k = 0; k < made.size(); ++k) {
+        Slic3r::ModelObject& object = *state.model.objects[static_cast<size_t>(object_indices[k])];
+        const std::string who = "object '" + object.name + "': ";
+        if (!object.layer_height_profile.empty())
+            state.notes.push_back(who + "replaced the variable layer heights it had");
+        if (!object.layer_config_ranges.empty())
+            state.notes.push_back(who + "its height ranges no longer set the layer height");
+        object.layer_height_profile.set(made[k].facts.heights);
+        forget_taper(state, made[k].facts.object_id);
+        reports.push_back(made[k].report);
+        state.set_tapers.push_back(std::move(made[k]));
+    }
+    return reports;
+}
+
+std::vector<TaperReport> set_object_taper(ProjectState& state, const std::string& name, const TaperParams& p) {
+    return taper_objects(state, objects_named(state, name), p);
+}
+
+int remove_object_taper(ProjectState& state, const std::string& name) {
+    int removed = 0;
+    for (int i : objects_named(state, name)) {
+        Slic3r::ModelObject& object = *state.model.objects[static_cast<size_t>(i)];
+        if (object.layer_height_profile.empty()) continue;
+        object.layer_height_profile.clear();
+        forget_taper(state, object.id().id);
+        ++removed;
+    }
+    return removed;
+}
+
+std::vector<LayerHeightFacts> snapshot_layer_heights(const ProjectState& state) {
+    std::vector<LayerHeightFacts> out;
+    for (const auto* object : state.model.objects)
+        if (object)
+            if (auto facts = layer_height_facts(*object, state.project_config); facts && facts->applies == true)
+                out.push_back(std::move(*facts));
+    return out;
+}
+
+std::vector<std::string> layer_height_notes(const std::vector<LayerHeightFacts>& before, const ProjectState& state) {
+    std::vector<std::string> out;
+    for (const LayerHeightFacts& was : before) {
+        if (std::any_of(state.set_tapers.begin(), state.set_tapers.end(),
+                        [&](const SetTaper& t) { return t.facts.object_id == was.object_id; }))
+            continue;
+        for (const auto* object : state.model.objects) {
+            if (!object || object->id().id != was.object_id) continue;
+            const auto now = layer_height_facts(*object, state.project_config);
+            if (!now || now->heights != was.heights) continue;
+            if (const auto conflict = layer_heights_conflict(was, *now))
+                out.push_back("object '" + object->name + "': " + *conflict + "; run object set-taper again");
         }
     }
     return out;

@@ -6,8 +6,15 @@
 //
 // All heights are in mm above the bed.
 
+#include <cstddef>
 #include <optional>
+#include <string>
 #include <vector>
+
+namespace Slic3r {
+class DynamicPrintConfig;
+class ModelObject;
+}
 
 namespace bambu_cli {
 
@@ -45,5 +52,57 @@ void check_taper_values(const TaperParams& p);
 // when a value doesn't fit the object, no even slope fits the length, or no
 // printed layer would get thinner.
 TaperPlan plan_taper(const TaperGeometry& g, const TaperParams& p);
+
+// ---- on an object ---------------------------------------------------------
+
+// An object's variable layer heights, whoever made them, and everything that
+// decides whether the slicer still uses them.
+struct LayerHeightFacts {
+    std::size_t         object_id = 0;   // ObjectID, never reused
+    std::string         name;
+    std::vector<double> heights;         // as stored: z, height, z, height, ...
+    TaperGeometry       geometry;
+    std::optional<bool> applies;         // nullopt in multi_nozzle_diameter_mode: can't be told here
+};
+
+// nullopt: the object has no variable layer heights.
+std::optional<LayerHeightFacts> layer_height_facts(const Slic3r::ModelObject& object,
+                                                   const Slic3r::DynamicPrintConfig& project);
+
+// What no longer fits, as the end of a sentence about the object, e.g.
+// "Bambu Studio will ignore its layer heights (the object's height changed)".
+// nullopt: nothing changed.
+std::optional<std::string> layer_heights_conflict(const LayerHeightFacts& before, const LayerHeightFacts& now);
+
+// What a slope gives, counted in layers that reach into the real object.
+struct TaperReport {
+    std::string name;
+    double      from = 0., to = 0.;      // layer tops where thinning starts and ends
+    double      layer_height = 0., end_height = 0., step = 0., top = 0.;
+    int         layers = 0;
+};
+
+// A slope set by this run.
+struct SetTaper {
+    LayerHeightFacts facts;
+    TaperReport      report;
+    int              step_index = 0;     // project apply: the 1-based step, stamped by run_apply (0 until then)
+    std::string      op;                 // project apply: that step's op
+};
+
+// Work out the slope for <object> and check that the slicer will use it.
+// Changes nothing: facts.heights is what to store. Throws InvalidStateError
+// when the object or the project doesn't allow a slope, and as plan_taper does.
+SetTaper make_taper(const Slic3r::ModelObject& object, const Slic3r::DynamicPrintConfig& project,
+                    const TaperParams& p);
+
+// For `object list`. <layers> is set only when the heights apply.
+struct ListedLayerHeights {
+    double              min = 0., max = 0.;
+    std::optional<int>  layers;
+    std::optional<bool> applies;
+};
+std::optional<ListedLayerHeights> listed_layer_heights(const Slic3r::ModelObject& object,
+                                                       const Slic3r::DynamicPrintConfig& project);
 
 } // namespace bambu_cli
