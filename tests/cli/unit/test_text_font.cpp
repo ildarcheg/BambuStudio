@@ -150,6 +150,113 @@ TEST_CASE("load_font_file: checks every font of a collection", "[unit][text_font
     REQUIRE_THROWS_AS(load_font_file(write_bytes("_many.ttc", many, many.size())), BadConfigError);
 }
 
+namespace {
+
+struct NameRecord {
+    uint32_t    platform, encoding, language, id;
+    std::string bytes;
+};
+NameRecord mac_name(uint32_t id, const std::string& text) { return {1, 0, 0, id, text}; }   // Roman, English
+NameRecord windows_name(uint32_t id, const std::string& ascii) {
+    std::string utf16;
+    for (char c : ascii) { utf16 += '\0'; utf16 += c; }
+    return {3, 1, 0x409, id, utf16};
+}
+
+// <font> with these names instead of its own. <missing>: how many bytes the
+// last name claims beyond the end of the file.
+std::vector<unsigned char> with_names(std::vector<unsigned char> font, const std::vector<NameRecord>& names,
+                                      size_t missing = 0) {
+    std::string records, strings;
+    const auto put_u16 = [&records](size_t v) {
+        records += static_cast<char>((v >> 8) & 0xFF);
+        records += static_cast<char>(v & 0xFF);
+    };
+    put_u16(0);
+    put_u16(names.size());
+    put_u16(6 + 12 * names.size());
+    for (const NameRecord& n : names) {
+        for (uint32_t v : {n.platform, n.encoding, n.language, n.id}) put_u16(v);
+        put_u16(n.bytes.size() + (&n == &names.back() ? missing : 0));
+        put_u16(strings.size());
+        strings += n.bytes;
+    }
+    const std::string table = records + strings;
+    const size_t      start = font.size();
+    font.insert(font.end(), table.begin(), table.end());
+    const size_t tables = (size_t(font[4]) << 8) | font[5];
+    for (size_t t = 0; t < tables; ++t) {
+        const size_t entry = 12 + 16 * t;
+        if (get_u32(font, entry) != 0x6E616D65) continue;   // 'name'
+        put_u32(font, entry + 8, static_cast<uint32_t>(start));
+        put_u32(font, entry + 12, static_cast<uint32_t>(table.size()));
+        return font;
+    }
+    FAIL("the font has no name table");
+    return font;
+}
+
+std::vector<unsigned char> thai() { return read_bytes(font_path("NotoSansThai-Regular.ttf")); }
+
+} // namespace
+
+// Many of macOS's own fonts (Helvetica, Menlo, Futura ...) are named for the
+// Macintosh platform only. macOS lists them by that name.
+TEST_CASE("load_font_file: a font with Macintosh names only", "[unit][text_font]") {
+    const auto data  = with_names(thai(), {mac_name(1, "Marker Felt"), mac_name(2, "Thin")});
+    const auto names = read_face_names(data);
+    REQUIRE(names.has_value());
+    CHECK(names->family == "Marker Felt");
+    CHECK(names->style == "Thin");
+    CHECK(names->regular);
+    CHECK(load_font_file(write_bytes("_mac.ttf", data, data.size())).face == "Marker Felt");
+}
+
+TEST_CASE("load_font_file: refuses a bold or italic Macintosh style", "[unit][text_font]") {
+    for (const std::string style : {"Bold", "Light Italic", "Oblique"}) {
+        INFO(style);
+        const auto        data = with_names(thai(), {mac_name(1, "Some Face"), mac_name(2, style)});
+        const std::string path = write_bytes("_mac_style.ttf", data, data.size());
+        REQUIRE_THROWS_AS(load_font_file(path), BadConfigError);
+        REQUIRE_THROWS_WITH(load_font_file(path), Contains(style) && Contains("Some Face"));
+    }
+}
+
+TEST_CASE("read_face_names: picks the English Macintosh name", "[unit][text_font]") {
+    const auto names = read_face_names(with_names(
+        thai(), {{1, 1, 11, 1, "\x83\x71"}, {1, 0, 2, 1, "Deutscher Name"}, mac_name(1, "English Name"),
+                 {1, 0, 2, 2, "Fett (Bold)"}, mac_name(2, "Regular")}));
+    REQUIRE(names.has_value());
+    CHECK(names->family == "English Name");
+    CHECK(names->regular);
+}
+
+// Windows and macOS both list such a font by its Windows name.
+TEST_CASE("read_face_names: Windows names win over Macintosh ones", "[unit][text_font]") {
+    const auto names = read_face_names(with_names(
+        thai(), {mac_name(1, "Mac Face"), mac_name(2, "Bold"), windows_name(1, "Win Face"), windows_name(2, "Regular")}));
+    REQUIRE(names.has_value());
+    CHECK(names->family == "Win Face");
+    CHECK(names->all_families == std::vector<std::string>{"Win Face"});
+    CHECK(names->style == "Regular");
+    CHECK(names->regular);
+}
+
+TEST_CASE("read_face_names: a Macintosh name it can't read doesn't count", "[unit][text_font]") {
+    // Not ASCII: Mac Roman 0x8E is an e with an acute accent, not UTF-8.
+    CHECK_FALSE(read_face_names(with_names(thai(), {mac_name(1, "Caf\x8E")})).has_value());
+    // Reaches outside the file. A letter waits right behind the data, so that
+    // reading too far would give a good-looking name.
+    auto cut = with_names(thai(), {mac_name(1, "Cut Off")}, 1);
+    cut.push_back('X');
+    cut.pop_back();
+    CHECK_FALSE(read_face_names(cut).has_value());
+    // A font with good Windows names doesn't need it.
+    const auto names = read_face_names(with_names(thai(), {windows_name(1, "Win Face"), mac_name(1, "Cut Off")}, 1));
+    REQUIRE(names.has_value());
+    CHECK(names->family == "Win Face");
+}
+
 TEST_CASE("check_glyphs: accepts what the font can draw", "[unit][text_font]") {
     const LoadedFont f = load_font_file(font_path(REGULAR));
     REQUIRE_NOTHROW(check_glyphs(f.file, "Zo\xC3\xAB & Jos\xC3\xA9\n\"Mary\" <3", f.face));
@@ -208,5 +315,18 @@ TEST_CASE("load_font_file: says whether the face is installed", "[unit][text_fon
 TEST_CASE("load_installed_font: points to --font-file off Windows", "[unit][text_font]") {
     REQUIRE_THROWS_AS(load_installed_font("Arial"), BadConfigError);
     REQUIRE_THROWS_WITH(load_installed_font("Arial"), Contains("--font-file"));
+}
+#endif
+
+#ifdef __APPLE__
+TEST_CASE("load_font_file: macOS's own fonts with Macintosh names", "[unit][text_font]") {
+    const std::vector<std::pair<std::string, std::string>> fonts = {
+        {"Helvetica.ttc", "Helvetica"}, {"Menlo.ttc", "Menlo"}, {"Monaco.ttf", "Monaco"}};
+    for (const auto& f : fonts) {
+        const std::string path = "/System/Library/Fonts/" + f.first;
+        if (!fs::exists(path)) { WARN(path + " is not there; skipped"); continue; }
+        CHECK(load_font_file(path).face == f.second);
+    }
+    SUCCEED();
 }
 #endif

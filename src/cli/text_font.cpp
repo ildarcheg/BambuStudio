@@ -123,6 +123,13 @@ std::string decode_utf16be(const std::vector<unsigned char>& data, size_t pos, s
     return out;
 }
 
+// A Mac Roman name. Empty if it lies outside the data or isn't plain ASCII.
+std::string read_mac_name(const std::vector<unsigned char>& data, size_t pos, size_t len) {
+    if (!Reader(data).has(pos, len)) return {};
+    const std::string name(data.begin() + pos, data.begin() + pos + len);
+    return std::all_of(name.begin(), name.end(), [](char c) { return c >= 0x20 && c < 0x7F; }) ? name : std::string();
+}
+
 [[noreturn]] void throw_not_a_font(const std::string& path) {
     throw BadConfigError("font file is not a usable TrueType or OpenType font: " + path);
 }
@@ -188,15 +195,21 @@ std::optional<FaceNames> read_face_names(const std::vector<unsigned char>& data)
     const auto   strings = r.u16(name.offset + 4);
     if (!count || !strings) return std::nullopt;
 
-    FaceNames out;
-    bool      family_english = false, style_english = false;
+    FaceNames   out;
+    bool        family_english = false, style_english = false;
+    std::string mac_family, mac_style;
     for (uint32_t i = 0; i < *count; ++i) {
         const size_t rec      = name.offset + 6 + size_t(12) * i;
-        const auto   platform = r.u16(rec), language = r.u16(rec + 4), id = r.u16(rec + 6);
+        const auto   platform = r.u16(rec), encoding = r.u16(rec + 2), language = r.u16(rec + 4), id = r.u16(rec + 6);
         const auto   length = r.u16(rec + 8), offset = r.u16(rec + 10);
-        if (!platform || !language || !id || !length || !offset) return std::nullopt;
-        if (*platform != 3 || (*id != 1 && *id != 2)) continue;   // Windows names, UTF-16BE
+        if (!platform || !encoding || !language || !id || !length || !offset) return std::nullopt;
+        if (*id != 1 && *id != 2) continue;
         const size_t pos = name.offset + *strings + *offset;
+        if (*platform == 1 && *encoding == 0 && *language == 0) {   // Macintosh, Roman, English
+            std::string& mac = *id == 1 ? mac_family : mac_style;
+            if (mac.empty()) mac = read_mac_name(data, pos, *length);
+        }
+        if (*platform != 3) continue;   // Windows names, UTF-16BE
         if (!r.has(pos, *length)) return std::nullopt;
         const std::string value   = decode_utf16be(data, pos, *length);
         const bool        english = (*language & 0x3FF) == 0x09;
@@ -207,7 +220,14 @@ std::optional<FaceNames> read_face_names(const std::vector<unsigned char>& data)
             out.style = value; style_english = english;
         }
     }
-    if (out.family.empty()) return std::nullopt;
+    if (out.family.empty()) {
+        // Many of macOS's own fonts have Macintosh names only, and macOS lists
+        // them by those.
+        if (mac_family.empty()) return std::nullopt;
+        out.family = mac_family;
+        out.all_families.push_back(mac_family);
+        if (out.style.empty()) out.style = mac_style;
+    }
 
     if (out.style.empty()) {
         // No style name: fall back to head.macStyle (bit 0 bold, bit 1 italic).

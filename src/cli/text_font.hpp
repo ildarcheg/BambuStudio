@@ -17,7 +17,8 @@
 namespace bambu_cli {
 
 struct FaceNames {
-    std::string              family;          // name ID 1, English if there is one
+    std::string              family;          // name ID 1, English if there is one; the Macintosh
+                                              // name only if the font has no Windows one
     std::vector<std::string> all_families;    // name ID 1 in every language
     std::string              style;           // name ID 2: "Regular", "Bold", ...
     bool                     regular = true;  // false for a bold / italic / oblique file
