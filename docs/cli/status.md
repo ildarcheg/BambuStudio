@@ -2398,3 +2398,11 @@ By the user in Bambu Studio 2.9.2.65, with the installed 0.6.0:
 
 Not compared with the program: right alignment. `--valign top` / `bottom` can't
 be, the panel has no such buttons.
+
+### Merged and pushed (2026-12-24)
+
+At the user's request. `feat/object-add-text` and `fix/exit-abort` were replayed
+on top of the Mac's `b2a16be3f`, which had not been pulled here; `src/` and
+`tests/` are the same as in the tested version. `master` went forward without a
+merge commit and was pushed to `origin` as a normal, not forced, push. The Mac
+has not built 0.6.0 yet.
