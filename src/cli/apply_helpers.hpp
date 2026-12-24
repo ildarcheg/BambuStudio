@@ -37,6 +37,12 @@ int parse_filament(const nlohmann::json& step, const char* key);
 // Throws ManifestFieldError on type mismatch or unknown axis key.
 ManualTransform parse_transform(const nlohmann::json& step);
 
+// Parse the "taper" section of an object.add or object.set-taper step:
+// {"from": N, "to": N, "step": N, "min": N}, all but `from` optional. The
+// values themselves are checked by check_taper_values and plan_taper.
+// Throws ManifestFieldError when it is missing or malformed.
+TaperParams parse_taper(const nlohmann::json& step);
+
 // Carries failing-key context for a config.set/values or config.unset/keys
 // mid-batch failure. The handler classifies the inner exception via
 // exception_dispatch::dispatch(inner) BEFORE throwing, so the

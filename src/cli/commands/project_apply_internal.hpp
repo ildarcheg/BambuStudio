@@ -80,4 +80,24 @@ private:
 // re-checked. Entries are checked in step order.
 void recheck_added_pauses(ProjectState& state);
 
+// A slope set by an earlier step no longer fits after the whole manifest ran.
+// Reported as a failure of the step that set it, as AddedPauseRecheckError is.
+class TaperRecheckError : public InvalidStateError {
+public:
+    TaperRecheckError(const std::string& what, int step_index, std::string op)
+        : InvalidStateError(what), m_step_index(step_index), m_op(std::move(op)) {}
+    int                step_index() const noexcept { return m_step_index; }
+    const std::string& op() const noexcept { return m_op; }
+private:
+    int         m_step_index;
+    std::string m_op;
+};
+
+// Post-loop re-check of the slopes this manifest set (ProjectState::set_tapers),
+// after recheck_added_pauses. An entry whose object or heights are gone is
+// dropped. The first one, in step order, whose object, layer height, first
+// layer height or limits changed since throws TaperRecheckError. Layer heights
+// that were in the input project only give a note (layer_height_notes).
+void recheck_tapers(ProjectState& state);
+
 } // namespace bambu_cli

@@ -39,6 +39,7 @@ set(BAMBU_CLI_TEST_SOURCES
     e2e/test_object_add_text.cpp
     e2e/test_plate_lock.cpp
     e2e/test_object_taper.cpp
+    e2e/test_apply_taper.cpp
     e2e/test_temp_folder.cpp
     # Unit tests: link project_ops directly; no subprocess.
     unit/unit_helpers.cpp
@@ -82,6 +83,7 @@ set(BAMBU_CLI_TEST_SOURCES
     unit/test_plate_lock.cpp
     unit/test_layer_taper.cpp
     unit/test_layer_taper_objects.cpp
+    unit/test_apply_taper.cpp
     unit/test_project_state_cleanup.cpp
     # Roundtrip tests: in-process load -> mutate -> save -> reload cycles.
     # Ported from OrcaSlicer tests/cli/roundtrip/ as cross-project convergence

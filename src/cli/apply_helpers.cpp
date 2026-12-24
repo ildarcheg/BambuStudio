@@ -3,6 +3,7 @@
 #include "exceptions.hpp"
 
 #include <algorithm>
+#include <optional>
 #include <string>
 #include <utility>
 
@@ -98,6 +99,28 @@ ManualTransform parse_transform(const nlohmann::json& step)
     }
 
     return t;
+}
+
+TaperParams parse_taper(const nlohmann::json& step)
+{
+    if (!step.contains("taper")) throw ManifestFieldError("missing 'taper'");
+    const auto& taper = step["taper"];
+    if (!taper.is_object()) throw ManifestFieldError("'taper' must be an object, like {\"from\": 20}");
+    require_only(taper, {"from", "to", "step", "min"});
+    const auto number = [&](const char* key) -> std::optional<double> {
+        if (!taper.contains(key)) return std::nullopt;
+        if (!taper[key].is_number())
+            throw ManifestFieldError("'taper." + std::string(key) + "' must be a number");
+        return taper[key].get<double>();
+    };
+    const std::optional<double> from = number("from");
+    if (!from) throw ManifestFieldError("missing 'taper.from'");
+    TaperParams p;
+    p.from = *from;
+    p.to   = number("to");
+    p.step = number("step");
+    p.min  = number("min");
+    return p;
 }
 
 ConfigBatchError::ConfigBatchError(std::string failing_key,

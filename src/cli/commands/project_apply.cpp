@@ -11,6 +11,7 @@
 #include "../project_state.hpp"
 #include "../extern/CLI11/CLI11.hpp"
 #include "project_apply_internal.hpp"
+#include "taper_output.hpp"
 
 #include <boost/filesystem.hpp>
 #include <boost/nowide/fstream.hpp>
@@ -23,6 +24,8 @@
 #include <cstdlib>
 #include <fstream>
 #include <memory>
+#include <numeric>
+#include <optional>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -368,6 +371,26 @@ void recheck_added_pauses(ProjectState& state)
     state.added_pauses = std::move(kept);
 }
 
+void recheck_tapers(ProjectState& state)
+{
+    std::vector<SetTaper> kept;
+    for (const SetTaper& t : state.set_tapers) {
+        const auto& objects = state.model.objects;
+        const auto  it      = std::find_if(objects.begin(), objects.end(), [&](const Slic3r::ModelObject* object) {
+            return object && object->id().id == t.facts.object_id;
+        });
+        if (it == objects.end()) continue;                          // object removed
+        const auto now = layer_height_facts(**it, state.project_config);
+        if (!now) continue;                                         // heights removed
+        if (const auto conflict = layer_heights_conflict(t.facts, *now))
+            throw TaperRecheckError("object '" + (*it)->name + "': " + *conflict +
+                                        "; set the slope after the step that changes this (re-checked after the last step)",
+                                    t.step_index, t.op);
+        kept.push_back(t);
+    }
+    state.set_tapers = std::move(kept);
+}
+
 // ---------- handler registry ----------
 
 HandlerRegistry::HandlerRegistry()
@@ -536,7 +559,7 @@ HandlerRegistry::HandlerRegistry()
     // ---------- object ops ----------
     m_handlers["object.add"].fn = [](ProjectState& s, const json& step) {
         require_only(step, {"op", "plate", "stl", "name",
-                            "filament", "count", "translate", "rotate", "scale"});
+                            "filament", "count", "translate", "rotate", "scale", "taper"});
         if (!step.contains("plate") || !step["plate"].is_string())
             throw ManifestFieldError("object.add: missing or non-string 'plate'");
         if (!step.contains("stl") || !step["stl"].is_string())
@@ -567,7 +590,10 @@ HandlerRegistry::HandlerRegistry()
         ManualTransform tf = parse_transform(step);
         const ManualTransform* tf_ptr =
             (tf.has_translate || tf.has_rotate || tf.has_scale) ? &tf : nullptr;
+        std::optional<TaperParams> taper;
+        if (step.contains("taper")) taper = parse_taper(step);
 
+        const std::size_t first = s.model.objects.size();
         add_object_to_plate(s,
                             step["plate"].get<std::string>(),
                             stl_p.string(),
@@ -576,6 +602,25 @@ HandlerRegistry::HandlerRegistry()
                             tf_ptr,
                             count,
                             nullptr);
+        if (taper) {
+            std::vector<int> added(s.model.objects.size() - first);
+            std::iota(added.begin(), added.end(), static_cast<int>(first));
+            taper_objects(s, added, *taper);
+        }
+    };
+
+    m_handlers["object.set-taper"].fn = [](ProjectState& s, const json& step) {
+        require_only(step, {"op", "name", "taper"});
+        if (!step.contains("name") || !step["name"].is_string())
+            throw ManifestFieldError("object.set-taper: missing or non-string 'name'");
+        set_object_taper(s, step["name"].get<std::string>(), parse_taper(step));
+    };
+
+    m_handlers["object.remove-taper"].fn = [](ProjectState& s, const json& step) {
+        require_only(step, {"op", "name"});
+        if (!step.contains("name") || !step["name"].is_string())
+            throw ManifestFieldError("object.remove-taper: missing or non-string 'name'");
+        remove_object_taper(s, step["name"].get<std::string>());
     };
 
     m_handlers[ADD_TEXT_OP].fn = [](ProjectState& s, const json& step) {
@@ -827,6 +872,7 @@ static void run_apply(OutputMode mode, const ApplyArgs& a)
     static const HandlerRegistry registry;
     std::size_t step_index = 0;
     std::vector<std::string> notes;
+    const std::vector<LayerHeightFacts> heights_before = snapshot_layer_heights(state);
     for (const auto& step : manifest["operations"]) {
         ++step_index;
         const std::string op = step["op"].get<std::string>();
@@ -840,6 +886,11 @@ static void run_apply(OutputMode mode, const ApplyArgs& a)
             // re-check's error report.
             for (std::size_t i = tracked; i < state.added_pauses.size(); ++i)
                 state.added_pauses[i].step_index = static_cast<int>(step_index);
+            for (SetTaper& t : state.set_tapers)
+                if (t.step_index == 0) {
+                    t.step_index = static_cast<int>(step_index);
+                    t.op         = op;
+                }
             for (const std::string& note : state.notes)
                 notes.push_back("step " + std::to_string(step_index) + " (op '" + op + "'): " + note);
             state.notes.clear();
@@ -867,20 +918,27 @@ static void run_apply(OutputMode mode, const ApplyArgs& a)
         }
     }
 
-    // Stage 5b: re-check the pauses and custom G-code items this manifest
-    // added against the final state (on --dry-run too). A failure is
-    // reported as a failure of the add step; nothing is written.
-    try {
-        recheck_added_pauses(state);
-    } catch (const AddedPauseRecheckError& e) {
+    // Stage 5b: re-check the pauses, custom G-code items and slopes this
+    // manifest added against the final state (on --dry-run too). A failure is
+    // reported as a failure of the step that added it; nothing is written.
+    const auto fail_step = [&](const std::exception& e, int step, const std::string& op) {
         auto d = exception_dispatch::dispatch(e);
         json data;
-        data["step"] = e.step_index();
-        data["op"]   = e.op();
+        data["step"] = step;
+        data["op"]   = op;
         std::ostringstream msg;
-        msg << "step " << e.step_index() << " (op '" << e.op() << "'): " << d.message;
+        msg << "step " << step << " (op '" << op << "'): " << d.message;
         emit_error(mode, d.code, msg.str(), data);
         std::exit(d.exit_code);
+    };
+    try {
+        recheck_added_pauses(state);
+        recheck_tapers(state);
+        for (std::string& note : layer_height_notes(heights_before, state)) notes.push_back(std::move(note));
+    } catch (const AddedPauseRecheckError& e) {
+        fail_step(e, e.step_index(), e.op());
+    } catch (const TaperRecheckError& e) {
+        fail_step(e, e.step_index(), e.op());
     } catch (const std::exception& e) {
         auto d = exception_dispatch::dispatch(e);
         emit_error(mode, d.code, d.message);
@@ -913,12 +971,22 @@ static void run_apply(OutputMode mode, const ApplyArgs& a)
     data["dry_run"] = a.dry_run;
     if (!a.dry_run) data["output"] = out;
     if (!notes.empty()) data["notes"] = notes;
+    std::vector<std::string> taper_text;   // copies of an object give the same line once
+    for (const SetTaper& t : state.set_tapers) {
+        json entry             = taper_json(t.report);
+        entry["manifest_step"] = t.step_index;
+        data["tapers"].push_back(entry);
+        const std::string line = "step " + std::to_string(t.step_index) + ": " + taper_line(t.report);
+        if (std::find(taper_text.begin(), taper_text.end(), line) == taper_text.end()) taper_text.push_back(line);
+    }
 
     std::string msg = (a.dry_run ? "dry-run: " : "applied ")
                     + std::to_string(manifest["operations"].size()) + " ops"
                     + (a.dry_run ? std::string{} : (" -> " + out));
-    if (mode == OutputMode::Text)
+    if (mode == OutputMode::Text) {
+        for (const std::string& line : taper_text) msg += "\n" + line;
         for (const std::string& note : notes) msg += "\nnote: " + note;
+    }
     emit_ok(mode, "ok", msg, data);
 }
 
