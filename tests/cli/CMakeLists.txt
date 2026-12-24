@@ -73,6 +73,7 @@ set(BAMBU_CLI_TEST_SOURCES
     unit/test_text_font.cpp
     unit/test_text_layout.cpp
     unit/test_text_edit_replay.cpp
+    unit/test_add_text_object.cpp
     # Roundtrip tests: in-process load -> mutate -> save -> reload cycles.
     # Ported from OrcaSlicer tests/cli/roundtrip/ as cross-project convergence
     # (2026-05-22).
@@ -91,6 +92,7 @@ set(BAMBU_CLI_TEST_SOURCES
     roundtrip/test_plate_pauses_save.cpp
     roundtrip/test_custom_gcode_layer_save.cpp
     roundtrip/test_plate_pictures.cpp
+    roundtrip/test_text_object.cpp
 )
 
 # cli_tests links the bambu_cli_core static library (defined in src/cli/

@@ -2,6 +2,7 @@
 
 #include "exit_codes.hpp"
 #include "project_state.hpp"
+#include "text_layout.hpp"
 
 #include <cstddef>
 #include <optional>
@@ -254,6 +255,55 @@ OpResult object_auto_orient(ProjectState& state, const std::string& object_name)
 //   exit 6 (unknown_reference)  — plate not found
 //   exit 9 (placement_failure)  — one or more items did not fit (bed_idx != 0)
 OpResult plate_arrange(ProjectState& state, const std::string& plate_name);
+
+// ---- Text objects (2026-12-23) --------------------------------------------
+
+struct AddTextParams {
+    enum class SizeBy { Size, CapHeight, Box };
+
+    std::string plate;
+    std::string text;               // UTF-8
+    std::string font;               // face name; exactly one of font / font_file
+    std::string font_file;
+    std::string name = "Text";      // object and part name
+    SizeBy      size_by       = SizeBy::Size;   // Size: style.size_mm
+    double      cap_height_mm = 0.;             // CapHeight
+    double      box_w_mm = 0., box_h_mm = 0.;   // Box
+    TextStyle   style;
+    bool        has_at = false;     // false: the middle of the plate
+    double      at_x = 0., at_y = 0.;           // plate-local, where the anchor goes
+    double      rotate_deg = 0.;    // counter-clockwise from above, -180..180
+    bool        mirror   = false;   // along the reading direction, before the turn
+    int         filament = -1;      // -1: not specified; else a 1-based slot
+};
+
+struct AddedText {
+    std::string           name, plate, text, face;
+    std::optional<bool>   font_installed;       // nullopt: can't tell on this system
+    double                size_mm = 0., cap_height_mm = 0.;
+    double                width_mm = 0., height_mm = 0.;   // along / across the reading direction
+    Slic3r::Vec2d         anchor = Slic3r::Vec2d::Zero();  // plate-local
+    Slic3r::BoundingBoxf3 bbox;                            // plate-local, mirrored and turned
+    double                rotate_deg = 0.;
+    bool                  mirror = false;
+    std::vector<std::string> notes;             // things the user should know
+};
+
+// Add the kind of object Bambu Studio's "Text shape" tool makes when nothing
+// is selected, so that it can be retyped there. Everything is checked before
+// <state> changes.
+//
+// The mesh keeps its own origin (the anchor) and is never mirrored; turn and
+// mirror are in the instance. The filament goes on the object: the tool
+// stamps one on the part, which would beat a later `object set-filament`.
+//
+// Throws:
+//   std::invalid_argument  a bad value, or no size fits        (-> exit 1)
+//   FileNotFoundError      font_file not readable              (-> exit 2)
+//   BadConfigError         font or character not usable        (-> exit 4)
+//   std::out_of_range      no such plate                       (-> exit 6)
+//   PlacementFailure       the turned letters leave the plate  (-> exit 9)
+AddedText add_text_object(ProjectState& state, const AddTextParams& params);
 
 // ---- D2: object merge-parts -----------------------------------------------
 

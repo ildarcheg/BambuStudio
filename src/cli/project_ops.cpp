@@ -204,6 +204,23 @@ Slic3r::Vec3d plate_world_origin(int plate_index_1based, int total_plates,
     );
 }
 
+// First free loaded_id: above every one in the plates' maps and in the
+// model's instances.
+static size_t next_loaded_id(const ProjectState& state) {
+    size_t max_id = 0;
+    for (const auto* p : state.plate_data) {
+        if (!p) continue;
+        for (const auto& kv : p->obj_inst_map)
+            max_id = std::max(max_id, static_cast<size_t>(kv.second.second));
+    }
+    for (const auto* mo : state.model.objects) {
+        if (!mo) continue;
+        for (const auto* inst : mo->instances)
+            if (inst) max_id = std::max(max_id, static_cast<size_t>(inst->loaded_id));
+    }
+    return max_id + 1;
+}
+
 OpResult add_object_to_plate(ProjectState& state,
                              const std::string& plate_name,
                              const std::string& stl_path,
@@ -266,23 +283,7 @@ OpResult add_object_to_plate(ProjectState& state,
     // then returned cross-plate matches for any filter. Compute the global
     // max across all plates' obj_inst_map entries AND all ModelInstance
     // loaded_ids (post-load 3MF state) and add 1.
-    size_t max_existing_loaded_id = 0;
-    for (const auto* p : state.plate_data) {
-        if (!p) continue;
-        for (const auto& kv : p->obj_inst_map) {
-            size_t lid = static_cast<size_t>(kv.second.second);
-            if (lid > max_existing_loaded_id) max_existing_loaded_id = lid;
-        }
-    }
-    for (const auto* mo : state.model.objects) {
-        if (!mo) continue;
-        for (const auto* inst : mo->instances) {
-            if (!inst) continue;
-            size_t lid = static_cast<size_t>(inst->loaded_id);
-            if (lid > max_existing_loaded_id) max_existing_loaded_id = lid;
-        }
-    }
-    const size_t base_loaded_id = max_existing_loaded_id + 1;
+    const size_t base_loaded_id = next_loaded_id(state);
     const int    base_obj_idx   = static_cast<int>(state.model.objects.size());
 
     // Compute bed AABB and plate-world origin.
@@ -2233,6 +2234,126 @@ OpResult plate_arrange(ProjectState& state, const std::string& plate_name) {
             items[k].rotation);
     }
     OpResult r; r.ok = true; return r;
+}
+
+// ---- Text objects ----------------------------------------------------------
+
+static void require_range(double v, double lo, double hi, const char* what, const char* unit) {
+    if (v >= lo && v <= hi) return;   // false for NaN
+    std::ostringstream os;
+    os << what << " " << v << " out of range [" << lo << ", " << hi << "]" << unit;
+    throw std::invalid_argument(os.str());
+}
+
+AddedText add_text_object(ProjectState& state, const AddTextParams& params) {
+    // 1. Check everything that needs no font.
+    const int plate_idx = find_plate_by_name(state, params.plate);
+    if (plate_idx < 0)
+        throw std::out_of_range("plate '" + params.plate + "' not found");
+    const std::string text = normalize_text(params.text);
+    if (text.find_first_not_of(" \t\n") == std::string::npos)
+        throw std::invalid_argument("the text is empty or blank");
+    if (params.font.empty() == params.font_file.empty())
+        throw std::invalid_argument("give exactly one of a font name and a font file");
+    TextStyle style = params.style;
+    require_range(style.thickness_mm, 0.01, 1000., "thickness", " mm");
+    require_range(style.char_gap_mm, -20., 200., "char gap", " mm");   // the tool's own range
+    require_range(style.line_gap_mm, -1000., 1000., "line gap", " mm");
+    require_range(params.rotate_deg, -180., 180., "rotation", " degrees");
+    if (params.has_at && !(std::isfinite(params.at_x) && std::isfinite(params.at_y)))
+        throw std::invalid_argument("the position must be two finite numbers");
+    switch (params.size_by) {
+    case AddTextParams::SizeBy::Size:
+        require_range(style.size_mm, TEXT_SIZE_MIN, TEXT_SIZE_MAX, "font size", " mm");
+        break;
+    case AddTextParams::SizeBy::CapHeight:
+        require_range(params.cap_height_mm, 0.01, TEXT_SIZE_MAX, "capital height", " mm");
+        break;
+    case AddTextParams::SizeBy::Box:
+        require_range(params.box_w_mm, 0.01, 10000., "box width", " mm");
+        require_range(params.box_h_mm, 0.01, 10000., "box height", " mm");
+        break;
+    }
+    const size_t slots = get_filament_count(state.project_config);
+    if (params.filament != -1 && (params.filament < 1 || static_cast<size_t>(params.filament) > slots))
+        throw std::invalid_argument("filament " + std::to_string(params.filament) + " out of range [1," +
+                                    std::to_string(slots) + "]");
+
+    // 2. Font and size.
+    const LoadedFont font = params.font_file.empty() ? load_installed_font(params.font)
+                                                     : load_font_file(params.font_file);
+    check_glyphs(font.file, text, font.face);
+    if (params.size_by == AddTextParams::SizeBy::CapHeight)
+        style.size_mm = size_for_cap_height(font.file, font.face, style, params.cap_height_mm);
+    else if (params.size_by == AddTextParams::SizeBy::Box)
+        style.size_mm = size_for_box(font.file, font.face, text, style, params.box_w_mm, params.box_h_mm);
+    // Below this the tool would clamp the gap, or stack the lines upside down.
+    if (style.line_gap_mm < -0.9 * text_line_height_mm(font.file, style.size_mm))
+        throw std::invalid_argument("line gap " + std::to_string(style.line_gap_mm) +
+                                    " mm is too negative for font size " + std::to_string(style.size_mm));
+
+    // 3. Letters and place.
+    const Slic3r::TextInfo info = make_text_info(font.file, font.face, text, style, params.rotate_deg);
+    Slic3r::TriangleMesh   mesh = build_text_mesh(font.file, info);
+    const Slic3r::BoundingBoxf3 letters = mesh.bounding_box();
+
+    Slic3r::PlateData* pd = state.plate_data[static_cast<size_t>(plate_idx)];
+    double min_x, min_y, max_x, max_y;
+    get_bed_aabb(pd, state.project_config, min_x, min_y, max_x, max_y);
+    const Slic3r::Vec3d grid = plate_world_origin(pd->plate_index + 1, static_cast<int>(state.plate_data.size()),
+                                                  max_x - min_x, max_y - min_y);
+    const Slic3r::Vec3d corner(grid.x() + min_x, grid.y() + min_y, 0.);   // plate-local (0, 0) in the world
+    const double bed_w = max_x - min_x, bed_h = max_y - min_y;
+
+    AddedText out;
+    out.anchor = params.has_at ? Slic3r::Vec2d(params.at_x, params.at_y) : Slic3r::Vec2d(bed_w / 2., bed_h / 2.);
+    const Slic3r::Geometry::Transformation place = text_instance_transformation(
+        corner + Slic3r::Vec3d(out.anchor.x(), out.anchor.y(), -letters.min.z()), params.rotate_deg, params.mirror);
+    const Slic3r::BoundingBoxf3 world = mesh.transformed_bounding_box(place.get_matrix());
+    out.bbox = Slic3r::BoundingBoxf3(world.min - corner, world.max - corner);
+
+    const double margin = 0.001;
+    if (out.bbox.min.x() < -margin || out.bbox.min.y() < -margin ||
+        out.bbox.max.x() > bed_w + margin || out.bbox.max.y() > bed_h + margin) {
+        std::ostringstream os;
+        os << "text '" << params.name << "' reaches off plate '" << params.plate << "': it covers ["
+           << out.bbox.min.x() << "," << out.bbox.min.y() << "..." << out.bbox.max.x() << "," << out.bbox.max.y()
+           << "] of a " << bed_w << " x " << bed_h << " mm plate";
+        throw PlacementFailure(os.str());
+    }
+
+    out.name           = params.name;
+    out.plate          = params.plate;
+    out.text           = text;
+    out.face           = font.face;
+    out.font_installed = font.installed;
+    out.size_mm        = style.size_mm;
+    out.cap_height_mm  = cap_height_mm(font.file, font.face, style);
+    out.width_mm       = letters.size().x();
+    out.height_mm      = letters.size().y();
+    out.rotate_deg     = params.rotate_deg;
+    out.mirror         = params.mirror;
+    if (style.bold)
+        out.notes.push_back("Bambu Studio may reset bold when the text is opened for editing, depending on the font "
+                            "its Text tool used last; the letters then turn thin at the next edit");
+
+    // 4. Nothing below fails.
+    Slic3r::ModelObject* object = state.model.add_object();
+    object->name = params.name;
+    Slic3r::ModelVolume* part = object->add_volume(std::move(mesh), /*modify_to_center_geometry=*/false);
+    part->calculate_convex_hull();
+    part->name = params.name;
+    part->set_text_info(info);
+    if (params.filament != -1) object->config.set("extruder", params.filament);
+    Slic3r::ModelInstance* instance = object->add_instance();
+    instance->set_transformation(place);
+    object->invalidate_bounding_box();
+
+    const size_t loaded_id = next_loaded_id(state);
+    instance->loaded_id    = loaded_id;
+    pd->obj_inst_map[static_cast<int>(loaded_id)] = {0, static_cast<int>(loaded_id)};
+    pd->objects_and_instances.push_back({static_cast<int>(state.model.objects.size()) - 1, 0});
+    return out;
 }
 
 } // namespace bambu_cli
